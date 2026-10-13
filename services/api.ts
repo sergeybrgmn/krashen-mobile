@@ -6,6 +6,8 @@ export interface Podcast {
   title: string;
   cover_url: string;
   language: string;
+  /** Plain text (paragraphs split by blank lines); null when the show has none. */
+  description?: string | null;
 }
 
 export interface Episode {

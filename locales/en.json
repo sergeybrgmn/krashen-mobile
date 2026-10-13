@@ -17,7 +17,16 @@
     "episodeCount_one": "{{count}} episode",
     "episodeCount_other": "{{count}} episodes",
     "timeLeft": "{{time}} left",
-    "played": "Played"
+    "played": "Played",
+    "searchPlaceholder": "Search podcasts",
+    "clearSearch": "Clear search",
+    "noResults": "No podcasts match “{{query}}”.",
+    "noResultsInLanguage": "No podcasts in this language match. Try All Languages.",
+    "cantFindPodcast": "Can't find your podcast?",
+    "requestPodcast": "Request a podcast",
+    "requestPodcastPrompt": "Which podcast would you like to learn with? Send us its name or a screenshot from Spotify or Apple Podcasts, and we'll look into adding it.",
+    "showMore": "More",
+    "showLess": "Less"
   },
   "player": {
     "backToEpisodes": "← Back to episodes",

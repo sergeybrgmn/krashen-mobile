@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,11 +17,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { EpisodeCard } from '@/components/episode-card';
 import { LanguageChoiceModal } from '@/components/language-choice-modal';
 import { LanguagePicker } from '@/components/language-picker';
+import { PodcastAbout } from '@/components/podcast-about';
 import { PodcastCard } from '@/components/podcast-card';
 import { ProfileDrawer } from '@/components/profile-drawer';
+import { SearchField } from '@/components/search-field';
 import { ThemedText } from '@/components/themed-text';
 import { UserAvatar } from '@/components/user-avatar';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useExplanationLanguage } from '@/hooks/use-explanation-language';
 import { useEpisodeProgress } from '@/hooks/use-episode-progress';
 import { useEpisodes } from '@/hooks/use-episodes';
@@ -29,6 +32,8 @@ import { usePaywall } from '@/hooks/use-paywall';
 import { usePodcasts } from '@/hooks/use-podcasts';
 import { Episode, Podcast } from '@/services/api';
 import { posthog } from '@/services/analytics';
+import { isCrispConfigured, openPodcastRequestChat } from '@/services/crisp';
+import { matchesSearch } from '@/services/text-search';
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -50,6 +55,7 @@ export default function HomeScreen() {
   } = useExplanationLanguage();
 
   const [languageFilter, setLanguageFilter] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedPodcast, setSelectedPodcast] = useState<Podcast | null>(null);
   const {
     episodes,
@@ -95,12 +101,50 @@ export default function HomeScreen() {
     }
   }, [isLoaded, isSignedIn]);
 
+  // The whole catalog is already on the device (one ETag-cached call), so search
+  // is a local filter combined with the language chip — no backend round-trip.
   const filteredPodcasts = useMemo(() => {
-    if (!languageFilter) return podcasts;
     return podcasts.filter(
-      (p) => p.language.toLowerCase() === languageFilter,
+      (p) =>
+        (!languageFilter || p.language.toLowerCase() === languageFilter) &&
+        matchesSearch(searchQuery, [p.title, p.description]),
     );
-  }, [podcasts, languageFilter]);
+  }, [podcasts, languageFilter, searchQuery]);
+
+  // Ignores the language chip: tells "we don't have it" apart from "it's there,
+  // just in another language". Only the first is worth a request.
+  const trimmedQuery = searchQuery.trim();
+  const catalogHasMatch = useMemo(
+    () =>
+      !trimmedQuery ||
+      podcasts.some((p) => matchesSearch(trimmedQuery, [p.title, p.description])),
+    [podcasts, trimmedQuery],
+  );
+  const searchFoundNothing = trimmedQuery !== '' && filteredPodcasts.length === 0;
+
+  // Searches the catalog can't answer are a free list of the shows users want.
+  // Captured once the query settles, and once per distinct query.
+  const lastNoResultsQuery = useRef<string | null>(null);
+  useEffect(() => {
+    if (!trimmedQuery || catalogHasMatch || podcastsLoading) return;
+    const handle = setTimeout(() => {
+      const key = trimmedQuery.toLowerCase();
+      if (lastNoResultsQuery.current === key) return;
+      lastNoResultsQuery.current = key;
+      posthog?.capture('podcast_search_no_results', { query: trimmedQuery });
+    }, 1500);
+    return () => clearTimeout(handle);
+  }, [trimmedQuery, catalogHasMatch, podcastsLoading]);
+
+  const canRequestPodcast = isCrispConfigured();
+  const handleRequestPodcast = useCallback(
+    (source: 'search_empty' | 'home') => {
+      const query = source === 'search_empty' ? trimmedQuery : undefined;
+      posthog?.capture('podcast_request_opened', { source, ...(query ? { query } : {}) });
+      openPodcastRequestChat(t('home.requestPodcastPrompt'), query);
+    },
+    [trimmedQuery, t],
+  );
 
   const handleLanguageFilter = useCallback(
     (lang: string | null) => {
@@ -117,6 +161,7 @@ export default function HomeScreen() {
   );
 
   const handleSelectPodcast = useCallback((podcast: Podcast) => {
+    Keyboard.dismiss();
     setSelectedPodcast(podcast);
   }, []);
 
@@ -195,6 +240,8 @@ export default function HomeScreen() {
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -222,17 +269,54 @@ export default function HomeScreen() {
           onSelect={handleLanguageFilter}
         />
 
+        {!podcastsLoading && podcasts.length > 0 && (
+          <SearchField
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={t('home.searchPlaceholder')}
+            clearLabel={t('home.clearSearch')}
+            style={styles.search}
+          />
+        )}
+
         {podcastsLoading ? (
           <ActivityIndicator
             color={Colors.cyan}
             size="large"
             style={styles.loader}
           />
+        ) : searchFoundNothing ? (
+          <View style={styles.noResults}>
+            {catalogHasMatch ? (
+              <ThemedText type="small">{t('home.noResultsInLanguage')}</ThemedText>
+            ) : (
+              <>
+                <ThemedText type="small">
+                  {t('home.noResults', { query: trimmedQuery })}
+                </ThemedText>
+                {canRequestPodcast && (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.requestButton,
+                      pressed && styles.requestButtonPressed,
+                    ]}
+                    onPress={() => handleRequestPodcast('search_empty')}
+                    accessibilityRole="button"
+                  >
+                    <ThemedText style={styles.requestButtonText}>
+                      {t('home.requestPodcast')}
+                    </ThemedText>
+                  </Pressable>
+                )}
+              </>
+            )}
+          </View>
         ) : (
           <FlatList
             data={filteredPodcasts}
             horizontal
             showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.podcastList}
             renderItem={({ item }) => (
@@ -245,7 +329,30 @@ export default function HomeScreen() {
           />
         )}
 
+        {/* The empty-search state has its own, bigger request button. */}
+        {canRequestPodcast && !podcastsLoading && !searchFoundNothing && (
+          <Pressable
+            onPress={() => handleRequestPodcast('home')}
+            hitSlop={8}
+            accessibilityRole="button"
+            style={styles.requestLink}
+          >
+            <ThemedText type="small">
+              {t('home.cantFindPodcast')}{' '}
+              <ThemedText type="link" style={styles.requestLinkText}>
+                {t('home.requestPodcast')}
+              </ThemedText>
+            </ThemedText>
+          </Pressable>
+        )}
+
         <View style={styles.episodeSection}>
+          {selectedPodcast?.description ? (
+            <PodcastAbout
+              key={selectedPodcast.id}
+              description={selectedPodcast.description}
+            />
+          ) : null}
           {!selectedPodcast ? (
             <ThemedText type="small">
               {t('home.selectPodcast')}
@@ -325,6 +432,37 @@ const styles = StyleSheet.create({
   },
   podcastList: {
     paddingVertical: Spacing.lg,
+  },
+  search: {
+    marginTop: Spacing.md,
+    // Match the language picker above it.
+    paddingVertical: Spacing.md,
+    borderRadius: Radii.sm,
+  },
+  noResults: {
+    paddingVertical: Spacing.xl,
+    alignItems: 'flex-start',
+    gap: Spacing.md,
+  },
+  requestButton: {
+    backgroundColor: Colors.cyan,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.xl,
+    borderRadius: Radii.pill,
+  },
+  requestButtonPressed: {
+    opacity: 0.8,
+  },
+  requestButtonText: {
+    color: Colors.black,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  requestLink: {
+    alignSelf: 'flex-start',
+  },
+  requestLinkText: {
+    fontSize: 13,
   },
   episodeSection: {
     marginTop: Spacing.xl,

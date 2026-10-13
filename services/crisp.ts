@@ -1,11 +1,16 @@
 import {
   configure,
+  CrispSessionEventColors,
+  openChat,
+  pushSessionEvent,
   resetSession,
+  setSessionSegments,
   setSessionString,
   setTokenId,
   setUserEmail,
   setUserNickname,
   show,
+  showMessage,
 } from 'crisp-sdk-react-native';
 
 const WEBSITE_ID = process.env.EXPO_PUBLIC_CRISP_WEBSITE_ID ?? '';
@@ -73,6 +78,35 @@ export function openSupportChat(): void {
     return;
   }
   show();
+}
+
+// showMessage() adds a local operator bubble each call — prompt once per app run
+// so repeat taps don't stack identical messages in the chat.
+let podcastPromptShown = false;
+
+/**
+ * Open the chat as a podcast request. Users send a screenshot from Spotify or
+ * Apple Podcasts anyway, and Crisp handles images, so there's no dedicated form.
+ * The segment keeps requests filterable in the inbox; the timeline event marks
+ * each request (with the search that came up empty, if any). No-op if Crisp
+ * isn't configured.
+ */
+export function openPodcastRequestChat(prompt: string, searchQuery?: string): void {
+  if (!configured) {
+    if (__DEV__) console.warn('[crisp] openPodcastRequestChat called but SDK is not configured.');
+    return;
+  }
+  setSessionSegments(['podcast-request'], false);
+  const query = searchQuery?.trim().slice(0, 80);
+  pushSessionEvent(
+    query ? `Podcast request: "${query}"` : 'Podcast request',
+    CrispSessionEventColors.BLUE,
+  );
+  if (!podcastPromptShown) {
+    showMessage({ type: 'text', text: prompt });
+    podcastPromptShown = true;
+  }
+  openChat();
 }
 
 export function isCrispConfigured(): boolean {
