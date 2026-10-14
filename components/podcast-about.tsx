@@ -8,6 +8,7 @@ import { Colors, Spacing } from '@/constants/theme';
 import { splitLinks } from '@/services/linkify';
 
 const COLLAPSED_LINES = 3;
+const TOGGLE_HIT_SLOP = { top: 0, bottom: 8, left: 8, right: 8 };
 
 // Web links open in an in-app browser so the listener stays in Krashen; mail goes
 // to the system mail app. Both fail quietly (e.g. no mail account set up).
@@ -76,9 +77,13 @@ export function PodcastAbout({ description }: Props) {
         )}
       </ThemedText>
       {truncates && (
+        // No slop above, and only as wide as its label: the last line of the
+        // description (often a link) sits right on top of this, and a full-width
+        // 8pt slop stole taps from it.
         <Pressable
           onPress={() => setExpanded((v) => !v)}
-          hitSlop={8}
+          hitSlop={TOGGLE_HIT_SLOP}
+          style={styles.toggleButton}
           accessibilityRole="button"
         >
           <ThemedText type="link" style={styles.toggle}>
@@ -107,6 +112,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     opacity: 0,
+  },
+  toggleButton: {
+    alignSelf: 'flex-start',
   },
   toggle: {
     fontSize: 14,
