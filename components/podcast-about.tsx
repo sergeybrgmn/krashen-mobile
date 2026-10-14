@@ -1,11 +1,23 @@
-import { useState } from 'react';
+import * as WebBrowser from 'expo-web-browser';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
+import { splitLinks } from '@/services/linkify';
 
 const COLLAPSED_LINES = 3;
+
+// Web links open in an in-app browser so the listener stays in Krashen; mail goes
+// to the system mail app. Both fail quietly (e.g. no mail account set up).
+function openLink(url: string) {
+  if (url.startsWith('mailto:')) {
+    Linking.openURL(url).catch(() => {});
+  } else {
+    WebBrowser.openBrowserAsync(url).catch(() => Linking.openURL(url).catch(() => {}));
+  }
+}
 
 interface Props {
   description: string;
@@ -23,6 +35,7 @@ export function PodcastAbout({ description }: Props) {
   // us whether it was truncated.
   const [fullLineCount, setFullLineCount] = useState(0);
   const truncates = fullLineCount > COLLAPSED_LINES;
+  const parts = useMemo(() => splitLinks(description), [description]);
 
   return (
     <View style={styles.container}>
@@ -45,7 +58,22 @@ export function PodcastAbout({ description }: Props) {
         style={styles.text}
         numberOfLines={expanded ? undefined : COLLAPSED_LINES}
       >
-        {description}
+        {parts.map((part, i) =>
+          part.kind === 'link' ? (
+            // Plain nested Text, colour only: it must not change the line layout,
+            // or the unstyled measuring copy above would count lines differently.
+            <Text
+              key={i}
+              style={styles.link}
+              onPress={() => openLink(part.url)}
+              accessibilityRole="link"
+            >
+              {part.text}
+            </Text>
+          ) : (
+            part.text
+          ),
+        )}
       </ThemedText>
       {truncates && (
         <Pressable
@@ -70,6 +98,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     color: Colors.textSecondary,
+  },
+  link: {
+    color: Colors.cyan,
   },
   measure: {
     position: 'absolute',
