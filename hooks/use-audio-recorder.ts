@@ -25,11 +25,15 @@ const RECORDING_OPTIONS: RecordingOptions = {
   // Whisper accepts stereo, and bitRate is unchanged so the upload size is too.
 };
 
-/** Session for normal playback: capture off, background playback on. */
+/**
+ * Session for normal playback: capture off, background playback on, not mixable
+ * (iOS shows lock-screen controls only for a non-mixable session; see use-audio-player).
+ */
 const PLAYBACK_AUDIO_MODE = {
   allowsRecording: false,
   playsInSilentMode: true,
   shouldPlayInBackground: true,
+  interruptionMode: 'doNotMix',
 } as const;
 
 /** Session while capturing. Unlike expo-av's iOS-only flag, this reaches Android. */

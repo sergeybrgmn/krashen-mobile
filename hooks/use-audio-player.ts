@@ -47,11 +47,15 @@ export function useAudioPlayer() {
   const player = useExpoPlayer(source, { updateInterval: STATUS_INTERVAL_MS });
   const status = useAudioPlayerStatus(player);
 
+  // `doNotMix` is what makes iOS show the lock-screen controls: a session that mixes
+  // with other apps (expo-audio's default) can play in the background but never
+  // becomes the Now Playing app. Must match PLAYBACK_AUDIO_MODE in use-audio-recorder.
   useEffect(() => {
     void setAudioModeAsync({
       shouldPlayInBackground: true,
       playsInSilentMode: true,
       allowsRecording: false,
+      interruptionMode: 'doNotMix',
     });
   }, []);
 
