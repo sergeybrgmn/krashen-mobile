@@ -136,7 +136,9 @@ export default function HomeScreen() {
     return () => clearTimeout(handle);
   }, [trimmedQuery, catalogHasMatch, podcastsLoading]);
 
-  const canRequestPodcast = isCrispConfigured();
+  // Guests browse only the demo podcasts, and an anonymous request has no one to
+  // answer, so requests are for signed-in users.
+  const canRequestPodcast = isCrispConfigured() && !!isSignedIn;
   const handleRequestPodcast = useCallback(
     (source: 'search_empty' | 'home') => {
       const query = source === 'search_empty' ? trimmedQuery : undefined;
