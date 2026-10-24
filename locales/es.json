@@ -68,7 +68,7 @@
     "ladderPro": "PRO: 100 preguntas por semana y palabras guardadas"
   },
   "coach": {
-    "tapWord": "Toca cualquier palabra para ver su significado.",
+    "tapWord": "Toca una palabra para ver su significado. Mantenla pulsada para ver la traducción.",
     "askQuestion": "Pregunta sobre cualquier cosa que no hayas entendido.",
     "skip": "Omitir",
     "next": "Siguiente",

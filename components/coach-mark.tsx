@@ -36,6 +36,7 @@ interface Props {
 }
 
 const HIGHLIGHT_PADDING = 8;
+// Used until the caption card has been laid out; then its real height places it.
 const CARD_ESTIMATED_HEIGHT = 120;
 
 /**
@@ -49,6 +50,7 @@ export function CoachMark({ steps, onDismiss }: Props) {
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
   const [measured, setMeasured] = useState(false);
+  const [cardHeight, setCardHeight] = useState(CARD_ESTIMATED_HEIGHT);
 
   const opacity = useSharedValue(0);
   const pulse = useSharedValue(1);
@@ -115,9 +117,9 @@ export function CoachMark({ steps, onDismiss }: Props) {
   if (rect) {
     const below = rect.y + rect.height + HIGHLIGHT_PADDING + Spacing.md;
     cardTop =
-      below + CARD_ESTIMATED_HEIGHT < screen.height
+      below + cardHeight < screen.height
         ? below
-        : Math.max(Spacing.xl, rect.y - HIGHLIGHT_PADDING - CARD_ESTIMATED_HEIGHT - Spacing.md);
+        : Math.max(Spacing.xl, rect.y - HIGHLIGHT_PADDING - cardHeight - Spacing.md);
   }
 
   const cardInner = (
@@ -171,7 +173,10 @@ export function CoachMark({ steps, onDismiss }: Props) {
 
         {measured &&
           (rect ? (
-            <View style={[styles.card, { top: cardTop, left: Spacing.xl, right: Spacing.xl }]}>
+            <View
+              style={[styles.card, { top: cardTop, left: Spacing.xl, right: Spacing.xl }]}
+              onLayout={(e) => setCardHeight(e.nativeEvent.layout.height)}
+            >
               {cardInner}
             </View>
           ) : (
