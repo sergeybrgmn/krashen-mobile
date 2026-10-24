@@ -44,7 +44,16 @@ export function useAudioPlayer() {
       audioUrl ? { uri: audioUrl, headers: { 'User-Agent': MEDIA_USER_AGENT } } : null,
     [audioUrl],
   );
-  const player = useExpoPlayer(source, { updateInterval: STATUS_INTERVAL_MS });
+  // keepAudioSessionActive (iOS): by default a pause schedules a session deactivation
+  // 0.1 s later. Ask pauses and starts recording within that window, and deactivating
+  // a session stops its running audio, so the recorder died ~0.2 s in while the UI kept
+  // counting: the clip reached the server near-empty ("couldn't hear your question").
+  // Ask's recorder switches the session to record mode itself, so nothing needs the pause to
+  // release it.
+  const player = useExpoPlayer(source, {
+    updateInterval: STATUS_INTERVAL_MS,
+    keepAudioSessionActive: true,
+  });
   const status = useAudioPlayerStatus(player);
 
   // `doNotMix` is what makes iOS show the lock-screen controls: a session that mixes
