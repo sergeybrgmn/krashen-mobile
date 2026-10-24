@@ -115,8 +115,9 @@ export default function PlayerScreen() {
   // Guest tapped save → show the inline PRO/sign-up prompt inside the word modal.
   const [guestSavePromptVisible, setGuestSavePromptVisible] = useState(false);
   const [coachVisible, setCoachVisible] = useState(false);
-  // The podcast name gives way to the explanation chip; a tap shows it in full.
-  const [podcastNameExpanded, setPodcastNameExpanded] = useState(false);
+  // The podcast name gives way to the explanation chip; holding it shows it in full, and
+  // releasing returns it to one line, so it can never be left taking transcript space.
+  const [podcastNameHeld, setPodcastNameHeld] = useState(false);
 
   // Coachmark targets, measured on the player.
   const transcriptRef = useRef<View | null>(null);
@@ -531,12 +532,13 @@ export default function PlayerScreen() {
           <View style={styles.subtitleRow}>
             <Pressable
               style={styles.podcastName}
-              onPress={() => setPodcastNameExpanded((v) => !v)}
+              onPressIn={() => setPodcastNameHeld(true)}
+              onPressOut={() => setPodcastNameHeld(false)}
               hitSlop={8}
             >
               <ThemedText
                 style={styles.podcastNameText}
-                numberOfLines={podcastNameExpanded ? undefined : 1}
+                numberOfLines={podcastNameHeld ? undefined : 1}
               >
                 {podcast?.title ?? ''}
               </ThemedText>
