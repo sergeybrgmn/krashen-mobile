@@ -115,6 +115,8 @@ export default function PlayerScreen() {
   // Guest tapped save → show the inline PRO/sign-up prompt inside the word modal.
   const [guestSavePromptVisible, setGuestSavePromptVisible] = useState(false);
   const [coachVisible, setCoachVisible] = useState(false);
+  // The podcast name gives way to the explanation chip; a tap shows it in full.
+  const [podcastNameExpanded, setPodcastNameExpanded] = useState(false);
 
   // Coachmark targets, measured on the player.
   const transcriptRef = useRef<View | null>(null);
@@ -527,9 +529,18 @@ export default function PlayerScreen() {
           )}
           {/* The chip keeps its full label; the podcast name gives way when space runs out. */}
           <View style={styles.subtitleRow}>
-            <ThemedText type="muted" numberOfLines={1} style={styles.podcastName}>
-              {podcast?.title ?? ''}
-            </ThemedText>
+            <Pressable
+              style={styles.podcastName}
+              onPress={() => setPodcastNameExpanded((v) => !v)}
+              hitSlop={8}
+            >
+              <ThemedText
+                style={styles.podcastNameText}
+                numberOfLines={podcastNameExpanded ? undefined : 1}
+              >
+                {podcast?.title ?? ''}
+              </ThemedText>
+            </Pressable>
             {/* Explanation language chip — only when the user has a real choice */}
             {targetLanguage && canChangeExplanation && (
               <Pressable
@@ -706,6 +717,13 @@ const styles = StyleSheet.create({
   },
   podcastName: {
     flex: 1,
+  },
+  // Normal case rather than the spaced uppercase label style: about 40% narrower,
+  // so most names fit next to the chip without a tap.
+  podcastNameText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textMuted,
   },
   chip: {
     flexDirection: 'row',
