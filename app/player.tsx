@@ -517,20 +517,6 @@ export default function PlayerScreen() {
               {t('player.backToEpisodes')}
             </ThemedText>
           </Pressable>
-          <View style={styles.headerSpacer} />
-          {/* Explanation language chip — only when the user has a real choice */}
-          {targetLanguage && canChangeExplanation && (
-            <Pressable
-              style={styles.chip}
-              onPress={() => setExplanationPickerVisible(true)}
-            >
-              <Ionicons name="language-outline" size={14} color={Colors.textSecondary} />
-              <ThemedText style={styles.chipText} numberOfLines={1}>
-                {t('player.explanationsChip', { language: getLanguageName(targetLanguage) })}
-              </ThemedText>
-              <Ionicons name="chevron-down" size={14} color={Colors.textSecondary} />
-            </Pressable>
-          )}
         </View>
 
         <View>
@@ -539,11 +525,25 @@ export default function PlayerScreen() {
               {episode.title}
             </ThemedText>
           )}
-          {podcast && (
-            <ThemedText type="muted" numberOfLines={1}>
-              {podcast.title}
+          {/* The chip keeps its full label; the podcast name gives way when space runs out. */}
+          <View style={styles.subtitleRow}>
+            <ThemedText type="muted" numberOfLines={1} style={styles.podcastName}>
+              {podcast?.title ?? ''}
             </ThemedText>
-          )}
+            {/* Explanation language chip — only when the user has a real choice */}
+            {targetLanguage && canChangeExplanation && (
+              <Pressable
+                style={styles.chip}
+                onPress={() => setExplanationPickerVisible(true)}
+              >
+                <Ionicons name="language-outline" size={14} color={Colors.textSecondary} />
+                <ThemedText style={styles.chipText}>
+                  {t('player.explanationsChip', { language: getLanguageName(targetLanguage) })}
+                </ThemedText>
+                <Ionicons name="chevron-down" size={14} color={Colors.textSecondary} />
+              </Pressable>
+            )}
+          </View>
         </View>
 
         {/* Seek, skip forward, speed, history */}
@@ -689,9 +689,6 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
     marginTop: Spacing.sm,
   },
-  headerSpacer: {
-    flex: 1,
-  },
   backLink: {
     fontSize: 14,
   },
@@ -702,10 +699,17 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     marginBottom: 2,
   },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  podcastName: {
+    flex: 1,
+  },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexShrink: 1,
     gap: Spacing.xs,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs,
@@ -714,7 +718,6 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   chipText: {
-    flexShrink: 1,
     fontSize: 13,
     color: Colors.textSecondary,
   },
