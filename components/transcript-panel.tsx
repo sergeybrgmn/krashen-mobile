@@ -13,7 +13,22 @@ interface Props {
   transcriptWindow: number;
   loading: boolean;
   onWordPress: (word: WordExplanation, segmentIndex: number) => void;
+  onWordHold: WordHoldHandler;
+  onWordRelease: () => void;
 }
+
+/** A word held past HOLD_DELAY_MS: page coordinates of the finger and of the word's top edge. */
+export type WordHoldHandler = (
+  word: WordExplanation,
+  segmentIndex: number,
+  pageX: number,
+  wordTopPageY: number,
+) => void;
+
+// Short tap opens the full explanation; holding this long shows just the translation.
+// Shorter than iOS's usual 500 ms so the peek feels immediate, long enough that an
+// ordinary tap doesn't turn into one.
+const HOLD_DELAY_MS = 300;
 
 function findCurrentSegmentIndex(segments: Segment[], time: number): number {
   let lo = 0;
@@ -37,12 +52,16 @@ function SegmentText({
   segmentIndex,
   explanations,
   onWordPress,
+  onWordHold,
+  onWordRelease,
   dimmed,
 }: {
   segment: Segment;
   segmentIndex: number;
   explanations: Record<string, { words: WordExplanation[] }>;
   onWordPress: (word: WordExplanation, segmentIndex: number) => void;
+  onWordHold: WordHoldHandler;
+  onWordRelease: () => void;
   dimmed: boolean;
 }) {
   const words = explanations[String(segmentIndex)]?.words ?? [];
@@ -77,7 +96,20 @@ function SegmentText({
       );
     }
     parts.push(
-      <Pressable key={`word-${i}`} onPress={() => onWordPress(w, segmentIndex)}>
+      <Pressable
+        key={`word-${i}`}
+        onPress={() => onWordPress(w, segmentIndex)}
+        onLongPress={(e) =>
+          onWordHold(
+            w,
+            segmentIndex,
+            e.nativeEvent.pageX,
+            e.nativeEvent.pageY - e.nativeEvent.locationY,
+          )
+        }
+        onPressOut={onWordRelease}
+        delayLongPress={HOLD_DELAY_MS}
+      >
         <ThemedText style={[styles.clickableWord, dimmed && styles.dimmed]}>
           {text.slice(w.start_char, w.end_char)}
         </ThemedText>
@@ -107,6 +139,8 @@ export function TranscriptPanel({
   transcriptWindow,
   loading,
   onWordPress,
+  onWordHold,
+  onWordRelease,
 }: Props) {
   const currentIdx = useMemo(
     () => findCurrentSegmentIndex(segments, currentTime),
@@ -150,6 +184,8 @@ export function TranscriptPanel({
               segmentIndex={i}
               explanations={explanations}
               onWordPress={onWordPress}
+              onWordHold={onWordHold}
+              onWordRelease={onWordRelease}
               dimmed={i !== currentIdx}
             />
           </View>

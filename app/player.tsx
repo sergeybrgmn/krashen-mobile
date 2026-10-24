@@ -1,6 +1,7 @@
 import { useAuth } from '@clerk/clerk-expo';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,10 +22,11 @@ import { LanguageChoiceModal } from '@/components/language-choice-modal';
 import { PlaybackCard } from '@/components/playback-card';
 import { ProfileDrawer } from '@/components/profile-drawer';
 import { ThemedText } from '@/components/themed-text';
-import { TranscriptPanel } from '@/components/transcript-panel';
+import { TranscriptPanel, type WordHoldHandler } from '@/components/transcript-panel';
 import { TransportControls } from '@/components/transport-controls';
 import { UserAvatar } from '@/components/user-avatar';
 import { WordExplanationModal } from '@/components/word-explanation-modal';
+import { WordPeek } from '@/components/word-peek';
 import { getDeviceLanguageCode } from '@/constants/device-locale';
 import { getLanguageName } from '@/constants/languages';
 import { Colors, Radii, Spacing } from '@/constants/theme';
@@ -273,6 +275,36 @@ export default function PlayerScreen() {
     // Funnel step: fires for guests too (demo explanations resolve normally).
     posthog?.capture('word_explanation_viewed', { target_language: targetLanguage });
   }, [episodeId, targetLanguage]);
+
+  // Hold-to-peek: just the translation of a held word, in a bubble that goes on release.
+  // The bubble lives in a full-screen host; touches arrive in page coordinates, so the
+  // host's own window position is subtracted.
+  const peekHostRef = useRef<View | null>(null);
+  const [peekHost, setPeekHost] = useState({ x: 0, y: 0, width: 0, height: 0 });
+  const [peek, setPeek] = useState<
+    { key: string; text: string; x: number; wordTop: number } | null
+  >(null);
+
+  const handleWordHold = useCallback<WordHoldHandler>(
+    (word, segmentIndex, pageX, wordTopPageY) => {
+      setPeek({
+        key: `${segmentIndex}:${word.start_char}`,
+        // Same-language explanations carry no translation; the short definition stands in.
+        text: word.translation ?? word.meaning,
+        x: pageX - peekHost.x,
+        wordTop: wordTopPageY - peekHost.y,
+      });
+      void Haptics.selectionAsync();
+      posthog?.capture('word_peeked', {
+        word: word.surface,
+        episode_id: episodeId,
+        target_language: targetLanguage,
+      });
+    },
+    [peekHost, episodeId, targetLanguage],
+  );
+
+  const handleWordRelease = useCallback(() => setPeek(null), []);
 
   const handleCloseWord = useCallback(() => {
     setSelectedWord(null);
@@ -583,6 +615,8 @@ export default function PlayerScreen() {
             transcriptWindow={transcriptWindow}
             loading={dataLoading}
             onWordPress={handleWordPress}
+            onWordHold={handleWordHold}
+            onWordRelease={handleWordRelease}
           />
         </View>
 
@@ -617,6 +651,28 @@ export default function PlayerScreen() {
           <ThemedText style={styles.askGuestPrompt}>
             {t('player.askGuestPrompt')}
           </ThemedText>
+        )}
+      </View>
+
+      <View
+        ref={peekHostRef}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+        onLayout={() =>
+          peekHostRef.current?.measureInWindow((x, y, width, height) =>
+            setPeekHost({ x, y, width, height }),
+          )
+        }
+      >
+        {peek && (
+          <WordPeek
+            key={peek.key}
+            text={peek.text}
+            x={peek.x}
+            wordTop={peek.wordTop}
+            hostWidth={peekHost.width}
+            hostHeight={peekHost.height}
+          />
         )}
       </View>
 
