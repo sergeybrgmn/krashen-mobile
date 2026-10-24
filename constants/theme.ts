@@ -40,8 +40,8 @@ export const Radii = {
 };
 
 export const Sizes = {
-  playPauseButton: 72,
-  skipButton: 72,
+  playPauseButton: 64,
+  skipButton: 56,
   askButton: { minHeight: 56, minWidth: 180 },
   cancelButton: 48,
   sendButton: 56,

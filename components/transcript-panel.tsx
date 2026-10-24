@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -9,6 +9,8 @@ interface Props {
   segments: Segment[];
   explanations: Record<string, { words: WordExplanation[] }>;
   currentTime: number;
+  /** Most previous segments to render above the current one (EpisodeData.transcript_window). */
+  transcriptWindow: number;
   loading: boolean;
   onWordPress: (word: WordExplanation, segmentIndex: number) => void;
 }
@@ -102,6 +104,7 @@ export function TranscriptPanel({
   segments,
   explanations,
   currentTime,
+  transcriptWindow,
   loading,
   onWordPress,
 }: Props) {
@@ -109,65 +112,103 @@ export function TranscriptPanel({
     () => findCurrentSegmentIndex(segments, currentTime),
     [segments, currentTime],
   );
+  const [boxHeight, setBoxHeight] = useState(0);
+  const [currentHeight, setCurrentHeight] = useState(0);
 
   if (loading) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, styles.centered]}>
         <ActivityIndicator color={Colors.cyan} />
       </View>
     );
   }
 
-  if (segments.length === 0) return null;
-
-  const prevIdx = currentIdx > 0 ? currentIdx - 1 : -1;
+  // Text is anchored to the bottom, so a current segment taller than the box would lose
+  // its first words off the top. Then it is shown alone, from its start.
+  const currentOverflows = currentIdx >= 0 && boxHeight > 0 && currentHeight > boxHeight;
+  const firstIdx = currentOverflows ? currentIdx : Math.max(0, currentIdx - transcriptWindow);
+  const visible: number[] = [];
+  for (let i = firstIdx; currentIdx >= 0 && i <= currentIdx; i++) visible.push(i);
 
   return (
     <View style={styles.container}>
-      {prevIdx >= 0 && (
-        <SegmentText
-          segment={segments[prevIdx]}
-          segmentIndex={prevIdx}
-          explanations={explanations}
-          onWordPress={onWordPress}
-          dimmed
-        />
-      )}
-      {currentIdx >= 0 && (
-        <SegmentText
-          segment={segments[currentIdx]}
-          segmentIndex={currentIdx}
-          explanations={explanations}
-          onWordPress={onWordPress}
-          dimmed={false}
-        />
-      )}
+      <View
+        style={[styles.column, currentOverflows && styles.columnFromTop]}
+        onLayout={(e) => setBoxHeight(e.nativeEvent.layout.height)}
+      >
+        {visible.map((i) => (
+          <View
+            key={i}
+            onLayout={
+              i === currentIdx
+                ? (e) => setCurrentHeight(e.nativeEvent.layout.height)
+                : undefined
+            }
+          >
+            <SegmentText
+              segment={segments[i]}
+              segmentIndex={i}
+              explanations={explanations}
+              onWordPress={onWordPress}
+              dimmed={i !== currentIdx}
+            />
+          </View>
+        ))}
+      </View>
+      {!currentOverflows && <View pointerEvents="none" style={styles.topFade} />}
     </View>
   );
 }
 
+// Colors.card composited on the black screen background: the fade has to end in the
+// color the box actually shows, or its top edge would read as a band.
+const CARD_ON_BLACK = '14, 21, 38';
+
 const styles = StyleSheet.create({
+  // A fixed box (the player gives it the free height): older segments run off the top
+  // under a fade, so its size no longer depends on how long the segments are. How many
+  // are rendered comes from the server (transcript_window).
   container: {
+    flex: 1,
     backgroundColor: Colors.card,
     borderRadius: Radii.lg,
     padding: Spacing.lg,
+    overflow: 'hidden',
+  },
+  centered: {
+    justifyContent: 'center',
+  },
+  column: {
+    flex: 1,
+    justifyContent: 'flex-end',
     gap: Spacing.md,
+  },
+  columnFromTop: {
+    justifyContent: 'flex-start',
+  },
+  topFade: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 56,
+    experimental_backgroundImage: `linear-gradient(to bottom, rgba(${CARD_ON_BLACK}, 1), rgba(${CARD_ON_BLACK}, 0))`,
   },
   segmentRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
   },
   segmentText: {
-    fontSize: 15,
-    lineHeight: 24,
+    fontSize: 20,
+    lineHeight: 30,
     color: Colors.textPrimary,
   },
   dimmed: {
     opacity: 0.5,
   },
   clickableWord: {
-    fontSize: 15,
-    lineHeight: 24,
+    fontSize: 20,
+    lineHeight: 30,
     color: Colors.textPrimary,
     textDecorationLine: 'underline',
     textDecorationColor: Colors.cyan,

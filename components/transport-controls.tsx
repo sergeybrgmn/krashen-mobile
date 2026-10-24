@@ -1,0 +1,111 @@
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { Colors, Radii, Sizes, Spacing } from '@/constants/theme';
+
+const PLAY_SIZE = Sizes.playPauseButton;
+const TRI_SIDE = Math.round(PLAY_SIZE / 3);
+// Equilateral triangle: height = side * √3/2
+const TRI_HEIGHT = Math.round(TRI_SIDE * (Math.sqrt(3) / 2));
+const PAUSE_BAR_W = Math.round(PLAY_SIZE / 10);
+const PAUSE_BAR_H = Math.round(PLAY_SIZE / 3);
+const PAUSE_GAP = Math.round(PLAY_SIZE / 10);
+
+interface Props {
+  isPlaying: boolean;
+  disabled: boolean;
+  onTogglePlay: () => void;
+  onSkip: (delta: number) => void;
+}
+
+// The frequent playback actions, at the bottom of the player within thumb reach:
+// pause to read or tap a word, and jump back to hear the phrase again.
+export function TransportControls({ isPlaying, disabled, onTogglePlay, onSkip }: Props) {
+  return (
+    <View style={styles.row}>
+      <Pressable
+        style={[styles.skipButton, disabled && styles.disabled]}
+        onPress={() => onSkip(-15)}
+        disabled={disabled}
+      >
+        <ThemedText style={styles.skipText}>-15s</ThemedText>
+      </Pressable>
+
+      <Pressable
+        style={[styles.playButton, disabled && styles.disabled]}
+        onPress={onTogglePlay}
+        disabled={disabled}
+      >
+        {isPlaying ? (
+          <View style={styles.pauseIcon}>
+            <View style={styles.pauseBar} />
+            <View style={styles.pauseBar} />
+          </View>
+        ) : (
+          <View style={styles.playTriangle} />
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  skipButton: {
+    minWidth: Sizes.skipButton,
+    height: 48,
+    paddingHorizontal: Spacing.sm,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  skipText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    fontWeight: '600',
+  },
+  playButton: {
+    width: PLAY_SIZE,
+    height: PLAY_SIZE,
+    borderRadius: PLAY_SIZE / 2,
+    backgroundColor: Colors.cyan,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: Colors.cyan,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  playTriangle: {
+    width: 0,
+    height: 0,
+    borderLeftWidth: TRI_HEIGHT,
+    borderTopWidth: TRI_SIDE / 2,
+    borderBottomWidth: TRI_SIDE / 2,
+    borderLeftColor: Colors.black,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+    marginLeft: 3,
+  },
+  pauseIcon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: PAUSE_GAP,
+  },
+  pauseBar: {
+    width: PAUSE_BAR_W,
+    height: PAUSE_BAR_H,
+    backgroundColor: Colors.black,
+    borderRadius: 2,
+  },
+  disabled: {
+    opacity: 0.4,
+  },
+});

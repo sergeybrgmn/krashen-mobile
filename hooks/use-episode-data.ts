@@ -11,11 +11,16 @@ import {
 } from '@/services/api';
 import { useAuthToken } from '@/hooks/use-auth-token';
 
+// Previous segments shown above the current one if the server doesn't say. It always
+// does (EpisodeData.transcript_window); this only matches what the app showed before.
+const DEFAULT_TRANSCRIPT_WINDOW = 1;
+
 export function useEpisodeData(episodeId: string | null, targetLanguage: string | null) {
   const [segments, setSegments] = useState<Segment[]>([]);
   const [explanations, setExplanations] = useState<
     Record<string, { words: WordExplanation[] }>
   >({});
+  const [transcriptWindow, setTranscriptWindow] = useState(DEFAULT_TRANSCRIPT_WINDOW);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [proRequired, setProRequired] = useState(false);
@@ -55,6 +60,12 @@ export function useEpisodeData(episodeId: string | null, targetLanguage: string 
         if (cancelled) return;
         setSegments(data.segments ?? []);
         setExplanations(data.explanations ?? {});
+        const serverWindow = data.transcript_window;
+        setTranscriptWindow(
+          typeof serverWindow === 'number' && Number.isInteger(serverWindow) && serverWindow >= 0
+            ? serverWindow
+            : DEFAULT_TRANSCRIPT_WINDOW,
+        );
       } catch (e) {
         if (cancelled) return;
         const apiErr = e as ApiError;
@@ -75,5 +86,5 @@ export function useEpisodeData(episodeId: string | null, targetLanguage: string 
 
   const refetch = useCallback(() => setRetryNonce((n) => n + 1), []);
 
-  return { segments, explanations, loading, error, proRequired, refetch };
+  return { segments, explanations, transcriptWindow, loading, error, proRequired, refetch };
 }

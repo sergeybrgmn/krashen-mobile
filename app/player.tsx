@@ -7,7 +7,6 @@ import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
@@ -23,6 +22,7 @@ import { PlaybackCard } from '@/components/playback-card';
 import { ProfileDrawer } from '@/components/profile-drawer';
 import { ThemedText } from '@/components/themed-text';
 import { TranscriptPanel } from '@/components/transcript-panel';
+import { TransportControls } from '@/components/transport-controls';
 import { UserAvatar } from '@/components/user-avatar';
 import { WordExplanationModal } from '@/components/word-explanation-modal';
 import { getDeviceLanguageCode } from '@/constants/device-locale';
@@ -73,7 +73,14 @@ export default function PlayerScreen() {
   const [explanationPickerVisible, setExplanationPickerVisible] = useState(false);
 
   const player = useAudioPlayer();
-  const { segments, explanations, loading: dataLoading, proRequired, refetch: refetchEpisodeData } = useEpisodeData(
+  const {
+    segments,
+    explanations,
+    transcriptWindow,
+    loading: dataLoading,
+    proRequired,
+    refetch: refetchEpisodeData,
+  } = useEpisodeData(
     episodeId ?? null,
     targetLanguage,
   );
@@ -498,11 +505,10 @@ export default function PlayerScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
+      {/* Transcript-first layout, no scrolling: titles and the less frequent controls at
+          the top, the transcript box takes all free height, and the frequent actions (play,
+          skip back, ask) sit at the bottom, under the newest text, within thumb reach. */}
+      <View style={styles.screen}>
         {/* Header */}
         <View style={styles.headerRow}>
           <UserAvatar onPress={() => setDrawerVisible(true)} />
@@ -511,23 +517,37 @@ export default function PlayerScreen() {
               {t('player.backToEpisodes')}
             </ThemedText>
           </Pressable>
+          <View style={styles.headerSpacer} />
+          {/* Explanation language chip — only when the user has a real choice */}
+          {targetLanguage && canChangeExplanation && (
+            <Pressable
+              style={styles.chip}
+              onPress={() => setExplanationPickerVisible(true)}
+            >
+              <Ionicons name="language-outline" size={14} color={Colors.textSecondary} />
+              <ThemedText style={styles.chipText} numberOfLines={1}>
+                {t('player.explanationsChip', { language: getLanguageName(targetLanguage) })}
+              </ThemedText>
+              <Ionicons name="chevron-down" size={14} color={Colors.textSecondary} />
+            </Pressable>
+          )}
         </View>
 
-        {podcast && (
-          <ThemedText type="muted" style={styles.podcastName}>
-            {podcast.title}
-          </ThemedText>
-        )}
+        <View>
+          {episode && (
+            <ThemedText style={styles.episodeTitle} numberOfLines={2}>
+              {episode.title}
+            </ThemedText>
+          )}
+          {podcast && (
+            <ThemedText type="muted" numberOfLines={1}>
+              {podcast.title}
+            </ThemedText>
+          )}
+        </View>
 
-        {episode && (
-          <ThemedText type="title" style={styles.episodeTitle}>
-            {episode.title}
-          </ThemedText>
-        )}
-
-        {/* Playback Card */}
+        {/* Seek, skip forward, speed, history */}
         <PlaybackCard
-          isPlaying={player.isPlaying}
           isLoaded={player.isLoaded}
           position={player.position}
           duration={player.duration}
@@ -535,64 +555,57 @@ export default function PlayerScreen() {
           speed={player.speed}
           speedOptions={player.speedOptions}
           audioUrl={episode?.audio_url ?? null}
-          onTogglePlay={player.togglePlayPause}
           onSkip={player.skip}
           onSeek={player.seek}
           onChangeSpeed={player.changeSpeed}
           onShowHistory={handleShowHistory}
         />
 
-        {/* Ask Controls */}
-        <View ref={askRef} collapsable={false}>
-          <AskControls
-            isRecording={recorder.isRecording}
-            isSubmitting={askQuestion.isSubmitting}
-            awaitingConfirmation={!!pendingRecordingUri}
-            disabled={!episodeId}
-            elapsedMs={recorder.elapsedMs}
-            maxDurationMs={MAX_RECORDING_MS}
-            onStart={handleAskStart}
-            onCancel={handleAskCancel}
-            onSend={handleAskSend}
-            onRedo={handleRedo}
-            onConfirmSend={handleConfirmSend}
+        {/* Transcript */}
+        <View ref={transcriptRef} collapsable={false} style={styles.transcript}>
+          <TranscriptPanel
+            segments={segments}
+            explanations={explanations}
+            currentTime={player.position}
+            transcriptWindow={transcriptWindow}
+            loading={dataLoading}
+            onWordPress={handleWordPress}
           />
-          {!isSignedIn && !recorder.isRecording && !pendingRecordingUri && (
-            <ThemedText style={styles.askGuestPrompt}>
-              {t('player.askGuestPrompt')}
-            </ThemedText>
-          )}
         </View>
 
-        {/* Explanation language chip — only when the user has a real choice */}
-        {targetLanguage && canChangeExplanation && (
-          <View style={styles.chipRow}>
-            <Pressable
-              style={styles.chip}
-              onPress={() => setExplanationPickerVisible(true)}
-            >
-              <Ionicons name="language-outline" size={14} color={Colors.textSecondary} />
-              <ThemedText style={styles.chipText}>
-                {t('player.explanationsChip', { language: getLanguageName(targetLanguage) })}
-              </ThemedText>
-              <Ionicons name="chevron-down" size={14} color={Colors.textSecondary} />
-            </Pressable>
-          </View>
-        )}
-
-        {/* Transcript */}
-        {(segments.length > 0 || dataLoading) && (
-          <View ref={transcriptRef} collapsable={false}>
-            <TranscriptPanel
-              segments={segments}
-              explanations={explanations}
-              currentTime={player.position}
-              loading={dataLoading}
-              onWordPress={handleWordPress}
+        {/* Play, skip back, ask */}
+        <View style={styles.bottomBar}>
+          {/* While a question is being recorded or confirmed, its controls take the row. */}
+          {!recorder.isRecording && !pendingRecordingUri && (
+            <TransportControls
+              isPlaying={player.isPlaying}
+              disabled={!episode?.audio_url || !player.isLoaded}
+              onTogglePlay={player.togglePlayPause}
+              onSkip={player.skip}
+            />
+          )}
+          <View ref={askRef} collapsable={false} style={styles.ask}>
+            <AskControls
+              isRecording={recorder.isRecording}
+              isSubmitting={askQuestion.isSubmitting}
+              awaitingConfirmation={!!pendingRecordingUri}
+              disabled={!episodeId}
+              elapsedMs={recorder.elapsedMs}
+              maxDurationMs={MAX_RECORDING_MS}
+              onStart={handleAskStart}
+              onCancel={handleAskCancel}
+              onSend={handleAskSend}
+              onRedo={handleRedo}
+              onConfirmSend={handleConfirmSend}
             />
           </View>
+        </View>
+        {!isSignedIn && !recorder.isRecording && !pendingRecordingUri && (
+          <ThemedText style={styles.askGuestPrompt}>
+            {t('player.askGuestPrompt')}
+          </ThemedText>
         )}
-      </ScrollView>
+      </View>
 
       {/* Fresh answer to a just-asked question */}
       <AnswerModal result={askResult} onClose={() => setAskResult(null)} />
@@ -660,13 +673,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
-  scroll: {
+  screen: {
     flex: 1,
-  },
-  content: {
     paddingHorizontal: Spacing.xl,
-    paddingBottom: 40,
-    gap: Spacing.lg,
+    paddingBottom: Spacing.sm,
+    gap: Spacing.md,
   },
   loader: {
     flex: 1,
@@ -676,23 +687,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
-    marginTop: Spacing.md,
+    marginTop: Spacing.sm,
+  },
+  headerSpacer: {
+    flex: 1,
   },
   backLink: {
     fontSize: 14,
   },
-  podcastName: {
-    marginTop: Spacing.sm,
-  },
   episodeTitle: {
-    marginBottom: Spacing.sm,
-  },
-  chipRow: {
-    flexDirection: 'row',
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: 2,
   },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
     gap: Spacing.xs,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs,
@@ -701,11 +714,23 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   chipText: {
+    flexShrink: 1,
     fontSize: 13,
     color: Colors.textSecondary,
   },
+  transcript: {
+    flex: 1,
+    minHeight: 120,
+  },
+  bottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  ask: {
+    flex: 1,
+  },
   askGuestPrompt: {
-    marginTop: Spacing.md,
     fontSize: 13,
     lineHeight: 18,
     color: Colors.textMuted,

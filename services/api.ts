@@ -48,6 +48,9 @@ export interface WordExplanation {
 export interface EpisodeData {
   segments: Segment[];
   explanations: Record<string, { words: WordExplanation[] }>;
+  /** Most previous segments to show above the current one. The server owns this number
+   * because it also sizes the question context, which must cover everything on screen. */
+  transcript_window?: number;
 }
 
 /** The word card stored with a saved word. A superset of {@link WordExplanation}:
