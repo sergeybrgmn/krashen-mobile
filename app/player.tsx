@@ -97,6 +97,10 @@ export default function PlayerScreen() {
     onLimitReached: (uri) => {
       if (uri) setPendingRecordingUri(uri);
     },
+    onInterrupted: () => {
+      setErrorModal({ message: t('errors.recordingInterrupted'), isAuth: false });
+      posthog?.capture('question_recording_interrupted', { episode_id: episodeId });
+    },
   });
   const askQuestion = useAskQuestion();
   const { me, refetch: refetchMe } = useMe();

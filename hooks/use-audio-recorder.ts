@@ -43,14 +43,19 @@ const RECORDING_AUDIO_MODE = {
 } as const;
 
 const TICK_INTERVAL_MS = 250;
+// Consecutive ticks the native recorder may read as stopped while we are recording
+// before we call it interrupted (half a second): tolerant of a momentary blip.
+const INTERRUPTED_TICKS = 2;
 
 interface Options {
   maxDurationMs?: number;
   onLimitReached?: (uri: string | null) => void;
+  /** The system stopped the recorder mid-question; the clip was discarded, not sent. */
+  onInterrupted?: () => void;
 }
 
 export function useAudioRecorder(options: Options = {}) {
-  const { maxDurationMs, onLimitReached } = options;
+  const { maxDurationMs, onLimitReached, onInterrupted } = options;
 
   const recorder = useExpoRecorder(RECORDING_OPTIONS);
   /** True from a successful `record()` until `stop`/`cancel`, paused or not. */
@@ -58,6 +63,7 @@ export function useAudioRecorder(options: Options = {}) {
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const maxMsRef = useRef<number | undefined>(maxDurationMs);
   const onLimitRef = useRef<Options['onLimitReached']>(onLimitReached);
+  const onInterruptedRef = useRef<Options['onInterrupted']>(onInterrupted);
 
   const [isRecording, setIsRecording] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -65,7 +71,8 @@ export function useAudioRecorder(options: Options = {}) {
   useEffect(() => {
     maxMsRef.current = maxDurationMs;
     onLimitRef.current = onLimitReached;
-  }, [maxDurationMs, onLimitReached]);
+    onInterruptedRef.current = onInterrupted;
+  }, [maxDurationMs, onLimitReached, onInterrupted]);
 
   const clearTick = () => {
     if (tickRef.current) {
@@ -95,6 +102,19 @@ export function useAudioRecorder(options: Options = {}) {
     return uri;
   }, [recorder]);
 
+  const cancel = useCallback(async () => {
+    clearTick();
+    setIsRecording(false);
+    const wasActive = activeRef.current;
+    activeRef.current = false;
+    try {
+      if (wasActive) await recorder.stop();
+    } catch {
+      // The clip is being discarded either way.
+    }
+    await setAudioModeAsync(PLAYBACK_AUDIO_MODE);
+  }, [recorder]);
+
   const start = useCallback(async () => {
     const { granted } = await requestRecordingPermissionsAsync();
     if (!granted) {
@@ -115,7 +135,20 @@ export function useAudioRecorder(options: Options = {}) {
     setElapsedMs(0);
 
     const startedAt = Date.now();
+    let stoppedTicks = 0;
     tickRef.current = setInterval(() => {
+      // iOS can stop the recorder under us — the session deactivated, a call, Siri —
+      // while this timer keeps counting. Sending that clip would only get "couldn't hear
+      // your question" back, so discard it and say what happened instead.
+      stoppedTicks = recorder.isRecording ? 0 : stoppedTicks + 1;
+      if (stoppedTicks >= INTERRUPTED_TICKS) {
+        clearTick();
+        void (async () => {
+          await cancel();
+          onInterruptedRef.current?.();
+        })();
+        return;
+      }
       const elapsed = Date.now() - startedAt;
       setElapsedMs(elapsed);
       const limit = maxMsRef.current;
@@ -127,20 +160,8 @@ export function useAudioRecorder(options: Options = {}) {
         })();
       }
     }, TICK_INTERVAL_MS);
-  }, [recorder, stop]);
+  }, [recorder, stop, cancel]);
 
-  const cancel = useCallback(async () => {
-    clearTick();
-    setIsRecording(false);
-    const wasActive = activeRef.current;
-    activeRef.current = false;
-    try {
-      if (wasActive) await recorder.stop();
-    } catch {
-      // The clip is being discarded either way.
-    }
-    await setAudioModeAsync(PLAYBACK_AUDIO_MODE);
-  }, [recorder]);
 
   return { isRecording, elapsedMs, start, stop, cancel };
 }

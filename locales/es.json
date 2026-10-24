@@ -166,6 +166,7 @@
   },
   "errors": {
     "micPermission": "Permiso de micrófono denegado o no disponible.",
+    "recordingInterrupted": "La grabación se interrumpió y no se envió. Vuelve a preguntar.",
     "unauthorized": "No autorizado. Por favor inicia sesión.",
     "weeklyLimit": "Límite semanal de preguntas alcanzado.",
     "weeklyLimitResets": "Límite semanal de preguntas alcanzado. Se restablece el {{date}}.",

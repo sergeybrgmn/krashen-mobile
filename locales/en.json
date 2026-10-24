@@ -166,6 +166,7 @@
   },
   "errors": {
     "micPermission": "Microphone permission denied or unavailable.",
+    "recordingInterrupted": "The recording was interrupted, so it wasn't sent. Please ask again.",
     "unauthorized": "Unauthorized. Please sign in.",
     "weeklyLimit": "Weekly question limit reached.",
     "weeklyLimitResets": "Weekly question limit reached. Resets {{date}}.",
