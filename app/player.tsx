@@ -15,7 +15,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AnswerModal } from '@/components/answer-modal';
 import { AskControls } from '@/components/ask-controls';
-import { CoachMark, COACHMARK_STORAGE_KEY, type CoachStep } from '@/components/coach-mark';
+import {
+  CoachMark,
+  COACHMARK_STORAGE_KEY,
+  HOLD_TIP_STORAGE_KEY,
+  type CoachStep,
+} from '@/components/coach-mark';
 import { ErrorModal } from '@/components/error-modal';
 import { QuestionHistoryModal } from '@/components/question-history-modal';
 import { LanguageChoiceModal } from '@/components/language-choice-modal';
@@ -116,7 +121,8 @@ export default function PlayerScreen() {
   } | null>(null);
   // Guest tapped save → show the inline PRO/sign-up prompt inside the word modal.
   const [guestSavePromptVisible, setGuestSavePromptVisible] = useState(false);
-  const [coachVisible, setCoachVisible] = useState(false);
+  // Which first-run overlay is up: the full onboarding (guests) or the one-step hold tip.
+  const [coach, setCoach] = useState<'onboarding' | 'holdTip' | null>(null);
   // The podcast name gives way to the explanation chip; holding it shows it in full, and
   // releasing returns it to one line, so it can never be left taking transcript space.
   const [podcastNameHeld, setPodcastNameHeld] = useState(false);
@@ -242,15 +248,21 @@ export default function PlayerScreen() {
     };
   }, [proRequired, isSignedIn, presentPaywall, refetchMe, refetchEpisodeData, router]);
 
-  // Coachmark: first time a guest opens a demo episode, teach the two gestures.
+  // Coachmark: first time a guest opens a demo episode, teach the gestures.
+  // Everyone else who never had hold-to-peek taught (signed-in listeners, and guests
+  // who saw the onboarding before it covered it) gets a one-step tip instead.
   // Gated once-only by AsyncStorage; shown after metadata resolves so targets
   // are laid out and measurable.
   useEffect(() => {
-    if (isSignedIn || metaLoading) return;
+    if (metaLoading) return;
     let cancelled = false;
-    AsyncStorage.getItem(COACHMARK_STORAGE_KEY).then((seen) => {
-      if (!cancelled && !seen) setCoachVisible(true);
-    });
+    AsyncStorage.multiGet([COACHMARK_STORAGE_KEY, HOLD_TIP_STORAGE_KEY]).then(
+      ([[, seenOnboarding], [, seenHoldTip]]) => {
+        if (cancelled) return;
+        if (!isSignedIn && !seenOnboarding) setCoach('onboarding');
+        else if (!seenHoldTip) setCoach('holdTip');
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -261,6 +273,10 @@ export default function PlayerScreen() {
       { targetRef: transcriptRef, caption: t('coach.tapWord') },
       { targetRef: askRef, caption: t('coach.askQuestion') },
     ],
+    [t],
+  );
+  const holdTipSteps = useMemo<CoachStep[]>(
+    () => [{ targetRef: transcriptRef, caption: t('coach.holdTip') }],
     [t],
   );
 
@@ -729,9 +745,21 @@ export default function PlayerScreen() {
         onClose={() => setDrawerVisible(false)}
       />
 
-      {/* First-run coachmark (guests only, once) */}
-      {coachVisible && (
-        <CoachMark steps={coachSteps} onDismiss={() => setCoachVisible(false)} />
+      {/* First-run coachmark (guests only, once); its tap-a-word step teaches holding too */}
+      {coach === 'onboarding' && (
+        <CoachMark
+          steps={coachSteps}
+          storageKeys={[COACHMARK_STORAGE_KEY, HOLD_TIP_STORAGE_KEY]}
+          onDismiss={() => setCoach(null)}
+        />
+      )}
+      {coach === 'holdTip' && (
+        <CoachMark
+          name="hold_tip"
+          steps={holdTipSteps}
+          storageKeys={[HOLD_TIP_STORAGE_KEY]}
+          onDismiss={() => setCoach(null)}
+        />
       )}
     </SafeAreaView>
   );

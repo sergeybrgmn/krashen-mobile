@@ -70,6 +70,7 @@
   "coach": {
     "tapWord": "Tap a word to see what it means. Hold it for a quick translation.",
     "askQuestion": "Ask about anything you didn't catch.",
+    "holdTip": "Hold a word for a quick translation. Tap it for the full explanation.",
     "skip": "Skip",
     "next": "Next",
     "gotIt": "Got it"

@@ -16,6 +16,8 @@ import { posthog } from '@/services/analytics';
 
 /** Once-only flag: written on complete or skip so the coachmark never reappears. */
 export const COACHMARK_STORAGE_KEY = 'onboarding.player.v1';
+/** Once-only flag for the hold-to-peek tip, shown to listeners who never saw it taught. */
+export const HOLD_TIP_STORAGE_KEY = 'onboarding.player.hold.v1';
 
 interface Rect {
   x: number;
@@ -33,6 +35,10 @@ export interface CoachStep {
 interface Props {
   steps: CoachStep[];
   onDismiss: () => void;
+  /** Prefix of the analytics events: `<name>_shown`, `<name>_completed`, `<name>_skipped`. */
+  name?: string;
+  /** Once-only flags written when it is completed or skipped. */
+  storageKeys?: string[];
 }
 
 const HIGHLIGHT_PADDING = 8;
@@ -45,7 +51,12 @@ const CARD_ESTIMATED_HEIGHT = 120;
  * step degrades to a centered card rather than crashing. No new dependency —
  * built from `Modal` + `react-native-reanimated`.
  */
-export function CoachMark({ steps, onDismiss }: Props) {
+export function CoachMark({
+  steps,
+  onDismiss,
+  name = 'coachmark',
+  storageKeys = [COACHMARK_STORAGE_KEY],
+}: Props) {
   const { t } = useTranslation();
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
@@ -57,8 +68,8 @@ export function CoachMark({ steps, onDismiss }: Props) {
 
   // Fire once when the coachmark first appears.
   useEffect(() => {
-    posthog?.capture('coachmark_shown');
-  }, []);
+    posthog?.capture(`${name}_shown`);
+  }, [name]);
 
   useEffect(() => {
     opacity.value = withTiming(1, { duration: 250 });
@@ -87,19 +98,19 @@ export function CoachMark({ steps, onDismiss }: Props) {
   }, [stepIndex, steps]);
 
   const finish = useCallback(
-    (event: 'coachmark_completed' | 'coachmark_skipped') => {
-      posthog?.capture(event);
-      void AsyncStorage.setItem(COACHMARK_STORAGE_KEY, '1');
+    (outcome: 'completed' | 'skipped') => {
+      posthog?.capture(`${name}_${outcome}`);
+      void AsyncStorage.multiSet(storageKeys.map((key) => [key, '1']));
       onDismiss();
     },
-    [onDismiss],
+    [name, storageKeys, onDismiss],
   );
 
   const advance = useCallback(() => {
     if (stepIndex < steps.length - 1) {
       setStepIndex((i) => i + 1);
     } else {
-      finish('coachmark_completed');
+      finish('completed');
     }
   }, [stepIndex, steps.length, finish]);
 
@@ -109,6 +120,8 @@ export function CoachMark({ steps, onDismiss }: Props) {
   if (steps.length === 0) return null;
 
   const isLast = stepIndex === steps.length - 1;
+  // A single tip needs no Skip and no progress dots: "Got it" is the only way out.
+  const single = steps.length === 1;
   const caption = steps[stepIndex]?.caption ?? '';
 
   const screen = Dimensions.get('window');
@@ -125,15 +138,19 @@ export function CoachMark({ steps, onDismiss }: Props) {
   const cardInner = (
     <>
       <ThemedText style={styles.caption}>{caption}</ThemedText>
-      <View style={styles.actions}>
-        <Pressable onPress={() => finish('coachmark_skipped')} hitSlop={8}>
-          <ThemedText style={styles.skip}>{t('coach.skip')}</ThemedText>
-        </Pressable>
-        <View style={styles.progress}>
-          {steps.map((_, i) => (
-            <View key={i} style={[styles.dot, i === stepIndex && styles.dotActive]} />
-          ))}
-        </View>
+      <View style={[styles.actions, single && styles.actionsSingle]}>
+        {!single && (
+          <Pressable onPress={() => finish('skipped')} hitSlop={8}>
+            <ThemedText style={styles.skip}>{t('coach.skip')}</ThemedText>
+          </Pressable>
+        )}
+        {!single && (
+          <View style={styles.progress}>
+            {steps.map((_, i) => (
+              <View key={i} style={[styles.dot, i === stepIndex && styles.dotActive]} />
+            ))}
+          </View>
+        )}
         <Pressable style={styles.nextButton} onPress={advance} hitSlop={8}>
           <ThemedText style={styles.nextText}>
             {isLast ? t('coach.gotIt') : t('coach.next')}
@@ -149,7 +166,7 @@ export function CoachMark({ steps, onDismiss }: Props) {
       transparent
       visible
       animationType="none"
-      onRequestClose={() => finish('coachmark_skipped')}
+      onRequestClose={() => finish('skipped')}
     >
       <Animated.View style={[styles.overlay, overlayStyle]}>
         {/* Tap the dim backdrop to advance. */}
@@ -233,6 +250,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.md,
+  },
+  actionsSingle: {
+    justifyContent: 'flex-end',
   },
   skip: {
     fontSize: 14,

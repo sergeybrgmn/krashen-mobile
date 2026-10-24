@@ -70,6 +70,7 @@
   "coach": {
     "tapWord": "Toca una palabra para ver su significado. Mantenla pulsada para ver la traducción.",
     "askQuestion": "Pregunta sobre cualquier cosa que no hayas entendido.",
+    "holdTip": "Mantén pulsada una palabra para ver la traducción. Tócala para ver la explicación completa.",
     "skip": "Omitir",
     "next": "Siguiente",
     "gotIt": "Entendido"
