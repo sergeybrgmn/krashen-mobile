@@ -27,7 +27,11 @@ import { LanguageChoiceModal } from '@/components/language-choice-modal';
 import { PlaybackCard } from '@/components/playback-card';
 import { ProfileDrawer } from '@/components/profile-drawer';
 import { ThemedText } from '@/components/themed-text';
-import { TranscriptPanel, type WordHoldHandler } from '@/components/transcript-panel';
+import {
+  TranscriptPanel,
+  segmentRewindTarget,
+  type WordHoldHandler,
+} from '@/components/transcript-panel';
 import { TransportControls } from '@/components/transport-controls';
 import { UserAvatar } from '@/components/user-avatar';
 import { WordExplanationModal } from '@/components/word-explanation-modal';
@@ -542,6 +546,14 @@ export default function PlayerScreen() {
     await handleAskStart();
   }, [handleAskStart]);
 
+  // Back one phrase rather than a fixed number of seconds; without a transcript to step
+  // through (none loaded, or before the first segment) it falls back to 15 seconds.
+  const handleBack = useCallback(() => {
+    const target = segmentRewindTarget(segments, player.position);
+    if (target === null) void player.skip(-15);
+    else void player.seek(target);
+  }, [segments, player]);
+
   const handleShowHistory = useCallback(() => {
     setHistoryVisible(true);
     posthog?.capture('qa_history_opened', {
@@ -648,7 +660,7 @@ export default function PlayerScreen() {
               isPlaying={player.isPlaying}
               disabled={!episode?.audio_url || !player.isLoaded}
               onTogglePlay={player.togglePlayPause}
-              onSkip={player.skip}
+              onBack={handleBack}
             />
           )}
           <View ref={askRef} collapsable={false} style={styles.ask}>

@@ -30,6 +30,7 @@
   },
   "player": {
     "backToEpisodes": "← Volver a los episodios",
+    "backOnePhrase": "Volver a la frase anterior",
     "explanationsChip": "Explicaciones: {{language}}",
     "audioUnavailable": "Audio del episodio no disponible.",
     "loadingAudio": "Cargando audio...",

@@ -1,6 +1,7 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { ThemedText } from '@/components/themed-text';
 import { Colors, Radii, Sizes, Spacing } from '@/constants/theme';
 
 const PLAY_SIZE = Sizes.playPauseButton;
@@ -15,20 +16,23 @@ interface Props {
   isPlaying: boolean;
   disabled: boolean;
   onTogglePlay: () => void;
-  onSkip: (delta: number) => void;
+  /** Back to the start of the phrase being spoken, or the one before it. */
+  onBack: () => void;
 }
 
 // The frequent playback actions, at the bottom of the player within thumb reach:
-// pause to read or tap a word, and jump back to hear the phrase again.
-export function TransportControls({ isPlaying, disabled, onTogglePlay, onSkip }: Props) {
+// pause to read or tap a word, and go back to hear the phrase again.
+export function TransportControls({ isPlaying, disabled, onTogglePlay, onBack }: Props) {
+  const { t } = useTranslation();
   return (
     <View style={styles.row}>
       <Pressable
         style={[styles.skipButton, disabled && styles.disabled]}
-        onPress={() => onSkip(-15)}
+        onPress={onBack}
         disabled={disabled}
+        accessibilityLabel={t('player.backOnePhrase')}
       >
-        <ThemedText style={styles.skipText}>-15s</ThemedText>
+        <Ionicons name="play-skip-back" size={20} color={Colors.textSecondary} />
       </Pressable>
 
       <Pressable
@@ -64,11 +68,6 @@ const styles = StyleSheet.create({
     borderRadius: Radii.pill,
     borderWidth: 1,
     borderColor: Colors.border,
-  },
-  skipText: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    fontWeight: '600',
   },
   playButton: {
     width: PLAY_SIZE,

@@ -30,7 +30,7 @@ export type WordHoldHandler = (
 // ordinary tap doesn't turn into one.
 const HOLD_DELAY_MS = 300;
 
-function findCurrentSegmentIndex(segments: Segment[], time: number): number {
+export function findCurrentSegmentIndex(segments: Segment[], time: number): number {
   let lo = 0;
   let hi = segments.length - 1;
   let result = -1;
@@ -45,6 +45,23 @@ function findCurrentSegmentIndex(segments: Segment[], time: number): number {
     }
   }
   return result;
+}
+
+// Within this long of a segment's start, "back" goes to the previous segment instead of
+// restarting this one, so quick repeated taps walk back a segment at a time, the way a
+// music player's "previous" button works.
+const RESTART_GRACE_S = 1.5;
+// Seeks can land a hair before the requested time, which would show the previous
+// segment as current while paused; aim just inside the segment instead.
+const SEEK_NUDGE_S = 0.05;
+
+/** Where "back one segment" seeks to, or null when there is no segment to go back to
+ * (no transcript, or still before the first segment) and the caller should fall back. */
+export function segmentRewindTarget(segments: Segment[], time: number): number | null {
+  const idx = findCurrentSegmentIndex(segments, time);
+  if (idx < 0) return null;
+  const target = time - segments[idx].start > RESTART_GRACE_S ? idx : idx - 1;
+  return target >= 0 ? segments[target].start + SEEK_NUDGE_S : 0;
 }
 
 function SegmentText({
