@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -17,12 +17,13 @@ interface Props {
   onWordRelease: () => void;
 }
 
-/** A word held past HOLD_DELAY_MS: page coordinates of the finger and of the word's top edge. */
+/** A word held past HOLD_DELAY_MS: window coordinates (measureInWindow's) of the finger's
+ * x and of the word's top edge. */
 export type WordHoldHandler = (
   word: WordExplanation,
   segmentIndex: number,
-  pageX: number,
-  wordTopPageY: number,
+  windowX: number,
+  wordTopWindowY: number,
 ) => void;
 
 // Short tap opens the full explanation; holding this long shows just the translation.
@@ -62,6 +63,53 @@ export function segmentRewindTarget(segments: Segment[], time: number): number |
   if (idx < 0) return null;
   const target = time - segments[idx].start > RESTART_GRACE_S ? idx : idx - 1;
   return target >= 0 ? segments[target].start + SEEK_NUDGE_S : 0;
+}
+
+// The word is measured with measureInWindow, the same call that places the peek's host,
+// rather than taken from the touch's page coordinates: on Android (Fabric, edge-to-edge)
+// every measureInWindow result is shifted up by the status bar height while touch page
+// coordinates are not, which put the bubble a status bar lower, under the finger.
+function HoldableWord({
+  word,
+  text,
+  segmentIndex,
+  dimmed,
+  onWordPress,
+  onWordHold,
+  onWordRelease,
+}: {
+  word: WordExplanation;
+  text: string;
+  segmentIndex: number;
+  dimmed: boolean;
+  onWordPress: (word: WordExplanation, segmentIndex: number) => void;
+  onWordHold: WordHoldHandler;
+  onWordRelease: () => void;
+}) {
+  const ref = useRef<View>(null);
+  // The finger can lift before the measurement comes back; then there is nothing to show.
+  const held = useRef(false);
+
+  return (
+    <Pressable
+      ref={ref}
+      onPress={() => onWordPress(word, segmentIndex)}
+      onLongPress={(e) => {
+        held.current = true;
+        const fingerX = e.nativeEvent.locationX;
+        ref.current?.measureInWindow((x, y) => {
+          if (held.current) onWordHold(word, segmentIndex, x + fingerX, y);
+        });
+      }}
+      onPressOut={() => {
+        held.current = false;
+        onWordRelease();
+      }}
+      delayLongPress={HOLD_DELAY_MS}
+    >
+      <ThemedText style={[styles.clickableWord, dimmed && styles.dimmed]}>{text}</ThemedText>
+    </Pressable>
+  );
 }
 
 function SegmentText({
@@ -113,24 +161,16 @@ function SegmentText({
       );
     }
     parts.push(
-      <Pressable
+      <HoldableWord
         key={`word-${i}`}
-        onPress={() => onWordPress(w, segmentIndex)}
-        onLongPress={(e) =>
-          onWordHold(
-            w,
-            segmentIndex,
-            e.nativeEvent.pageX,
-            e.nativeEvent.pageY - e.nativeEvent.locationY,
-          )
-        }
-        onPressOut={onWordRelease}
-        delayLongPress={HOLD_DELAY_MS}
-      >
-        <ThemedText style={[styles.clickableWord, dimmed && styles.dimmed]}>
-          {text.slice(w.start_char, w.end_char)}
-        </ThemedText>
-      </Pressable>,
+        word={w}
+        text={text.slice(w.start_char, w.end_char)}
+        segmentIndex={segmentIndex}
+        dimmed={dimmed}
+        onWordPress={onWordPress}
+        onWordHold={onWordHold}
+        onWordRelease={onWordRelease}
+      />,
     );
     lastEnd = w.end_char;
   });

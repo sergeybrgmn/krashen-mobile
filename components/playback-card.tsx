@@ -10,7 +10,10 @@ import { Colors, Radii, Spacing } from '@/constants/theme';
 // The less frequent controls, at the top of the player: seek, skip forward, speed and
 // Q&A history. Play/pause and skip back sit at the bottom (TransportControls), next to Ask.
 interface Props {
-  isLoaded: boolean;
+  /** The episode has loaded (and reached its resume point). Deliberately not expo-audio's
+   * `isLoaded`: on Android that goes false whenever ExoPlayer fetches more audio, which it
+   * does in bursts all through playback, and the controls went dead each time. */
+  ready: boolean;
   position: number;
   duration: number;
   buffered: number;
@@ -24,7 +27,7 @@ interface Props {
 }
 
 export function PlaybackCard({
-  isLoaded,
+  ready,
   position,
   duration,
   buffered,
@@ -38,7 +41,7 @@ export function PlaybackCard({
 }: Props) {
   const { t } = useTranslation();
   const [speedModalVisible, setSpeedModalVisible] = useState(false);
-  const disabled = !audioUrl || !isLoaded;
+  const disabled = !audioUrl || !ready;
 
   return (
     <View style={styles.card}>
@@ -59,7 +62,7 @@ export function PlaybackCard({
               {t('player.audioUnavailable')}
             </ThemedText>
           )}
-          {audioUrl && !isLoaded && (
+          {audioUrl && !ready && (
             <ThemedText style={styles.statusText}>
               {t('player.loadingAudio')}
             </ThemedText>

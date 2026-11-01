@@ -301,8 +301,9 @@ export default function PlayerScreen() {
   }, [episodeId, targetLanguage]);
 
   // Hold-to-peek: just the translation of a held word, in a bubble that goes on release.
-  // The bubble lives in a full-screen host; touches arrive in page coordinates, so the
-  // host's own window position is subtracted.
+  // The bubble lives in a full-screen host. The held word and the host are both measured
+  // with measureInWindow, so subtracting the host's position cancels any window offset
+  // (on Android, edge-to-edge shifts every such measurement by the status bar height).
   const peekHostRef = useRef<View | null>(null);
   const [peekHost, setPeekHost] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [peek, setPeek] = useState<
@@ -310,13 +311,13 @@ export default function PlayerScreen() {
   >(null);
 
   const handleWordHold = useCallback<WordHoldHandler>(
-    (word, segmentIndex, pageX, wordTopPageY) => {
+    (word, segmentIndex, windowX, wordTopWindowY) => {
       setPeek({
         key: `${segmentIndex}:${word.start_char}`,
         // Same-language explanations carry no translation; the short definition stands in.
         text: word.translation ?? word.meaning,
-        x: pageX - peekHost.x,
-        wordTop: wordTopPageY - peekHost.y,
+        x: windowX - peekHost.x,
+        wordTop: wordTopWindowY - peekHost.y,
       });
       void Haptics.selectionAsync();
       posthog?.capture('word_peeked', {
@@ -625,7 +626,7 @@ export default function PlayerScreen() {
 
         {/* Seek, skip forward, speed, history */}
         <PlaybackCard
-          isLoaded={player.isLoaded}
+          ready={player.ready}
           position={player.position}
           duration={player.duration}
           buffered={player.buffered}
@@ -658,7 +659,7 @@ export default function PlayerScreen() {
           {!recorder.isRecording && !pendingRecordingUri && (
             <TransportControls
               isPlaying={player.isPlaying}
-              disabled={!episode?.audio_url || !player.isLoaded}
+              disabled={!episode?.audio_url || !player.ready}
               onTogglePlay={player.togglePlayPause}
               onBack={handleBack}
             />
