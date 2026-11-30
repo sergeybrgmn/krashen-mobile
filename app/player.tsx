@@ -571,11 +571,30 @@ export default function PlayerScreen() {
     );
   }
 
+  const askControls = (
+    <View ref={askRef} collapsable={false}>
+      <AskControls
+        isRecording={recorder.isRecording}
+        isSubmitting={askQuestion.isSubmitting}
+        awaitingConfirmation={!!pendingRecordingUri}
+        disabled={!episodeId}
+        elapsedMs={recorder.elapsedMs}
+        maxDurationMs={MAX_RECORDING_MS}
+        onStart={handleAskStart}
+        onCancel={handleAskCancel}
+        onSend={handleAskSend}
+        onRedo={handleRedo}
+        onConfirmSend={handleConfirmSend}
+      />
+    </View>
+  );
+
   return (
     <SafeAreaView style={styles.container}>
-      {/* Transcript-first layout, no scrolling: titles and the less frequent controls at
-          the top, the transcript box takes all free height, and the frequent actions (play,
-          skip back, ask) sit at the bottom, under the newest text, within thumb reach. */}
+      {/* Transcript-first layout, no scrolling: titles and controls at the top, and the
+          transcript box takes all free height below them. The frequent actions (play, skip
+          back, ask) sit right above the transcript rather than at the screen's bottom edge,
+          which a month of one-handed use showed was out of thumb reach. */}
       <View style={styles.screen}>
         {/* Header */}
         <View style={styles.headerRow}>
@@ -639,6 +658,25 @@ export default function PlayerScreen() {
           onShowHistory={handleShowHistory}
         />
 
+        {/* Back, play/pause (centred) and Ask. While a question is being recorded or
+            confirmed, its controls take the whole row. */}
+        {recorder.isRecording || pendingRecordingUri ? (
+          askControls
+        ) : (
+          <TransportControls
+            isPlaying={player.isPlaying}
+            disabled={!episode?.audio_url || !player.ready}
+            onTogglePlay={player.togglePlayPause}
+            onBack={handleBack}
+            trailing={askControls}
+          />
+        )}
+        {!isSignedIn && !recorder.isRecording && !pendingRecordingUri && (
+          <ThemedText style={styles.askGuestPrompt}>
+            {t('player.askGuestPrompt')}
+          </ThemedText>
+        )}
+
         {/* Transcript */}
         <View ref={transcriptRef} collapsable={false} style={styles.transcript}>
           <TranscriptPanel
@@ -652,39 +690,6 @@ export default function PlayerScreen() {
             onWordRelease={handleWordRelease}
           />
         </View>
-
-        {/* Play, skip back, ask */}
-        <View style={styles.bottomBar}>
-          {/* While a question is being recorded or confirmed, its controls take the row. */}
-          {!recorder.isRecording && !pendingRecordingUri && (
-            <TransportControls
-              isPlaying={player.isPlaying}
-              disabled={!episode?.audio_url || !player.ready}
-              onTogglePlay={player.togglePlayPause}
-              onBack={handleBack}
-            />
-          )}
-          <View ref={askRef} collapsable={false} style={styles.ask}>
-            <AskControls
-              isRecording={recorder.isRecording}
-              isSubmitting={askQuestion.isSubmitting}
-              awaitingConfirmation={!!pendingRecordingUri}
-              disabled={!episodeId}
-              elapsedMs={recorder.elapsedMs}
-              maxDurationMs={MAX_RECORDING_MS}
-              onStart={handleAskStart}
-              onCancel={handleAskCancel}
-              onSend={handleAskSend}
-              onRedo={handleRedo}
-              onConfirmSend={handleConfirmSend}
-            />
-          </View>
-        </View>
-        {!isSignedIn && !recorder.isRecording && !pendingRecordingUri && (
-          <ThemedText style={styles.askGuestPrompt}>
-            {t('player.askGuestPrompt')}
-          </ThemedText>
-        )}
       </View>
 
       <View
@@ -845,14 +850,6 @@ const styles = StyleSheet.create({
   transcript: {
     flex: 1,
     minHeight: 120,
-  },
-  bottomBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-  },
-  ask: {
-    flex: 1,
   },
   askGuestPrompt: {
     fontSize: 13,

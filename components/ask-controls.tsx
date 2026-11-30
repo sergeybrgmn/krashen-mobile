@@ -116,58 +116,52 @@ export function AskControls({
     );
   }
 
-  // State 3: Thinking
+  // State 3: Thinking. The pill keeps its place and shows the spinner itself, so the row
+  // keeps its height and the transcript below doesn't jump.
   if (isSubmitting) {
     return (
-      <View style={styles.thinkingContainer}>
-        <Pressable style={[styles.askButton, styles.askButtonDisabled]} disabled>
-          <Ionicons name="mic" size={18} color={Colors.black} style={styles.askIcon} />
-          <ThemedText style={styles.askText}>{t('ask.button')}</ThemedText>
-        </Pressable>
-        <View style={styles.spinnerRow}>
-          <ActivityIndicator color={Colors.cyan} size="small" />
-          <ThemedText style={styles.thinkingText}>{t('ask.thinking')}</ThemedText>
-        </View>
+      <View style={[styles.askButton, styles.askButtonDisabled]}>
+        <ActivityIndicator color={Colors.black} size="small" />
+        <ThemedText style={styles.askText} numberOfLines={1} adjustsFontSizeToFit>
+          {t('ask.thinking')}
+        </ThemedText>
       </View>
     );
   }
 
-  // State 1: Idle
+  // State 1: Idle. A compact pill beside play/pause, which stays centred.
   return (
-    <View style={styles.idleContainer}>
-      <Pressable
-        style={[styles.askButton, disabled && styles.askButtonDisabled]}
-        onPress={onStart}
-        disabled={disabled}
-      >
-        <Ionicons name="mic" size={18} color={Colors.black} style={styles.askIcon} />
-          <ThemedText style={styles.askText}>{t('ask.button')}</ThemedText>
-      </Pressable>
-    </View>
+    <Pressable
+      style={[styles.askButton, disabled && styles.askButtonDisabled]}
+      onPress={onStart}
+      disabled={disabled}
+    >
+      <Ionicons name="mic" size={18} color={Colors.black} style={styles.askIcon} />
+      <ThemedText style={styles.askText} numberOfLines={1} adjustsFontSizeToFit>
+        {t('ask.button')}
+      </ThemedText>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   // Idle
-  idleContainer: {
-    alignItems: 'center',
-  },
   askButton: {
     minHeight: Sizes.askButton.minHeight,
     minWidth: Sizes.askButton.minWidth,
+    maxWidth: '100%',
     backgroundColor: Colors.cyan,
     borderRadius: Radii.pill,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: Spacing.xxl,
+    paddingHorizontal: Spacing.md,
     gap: Spacing.xs,
     shadowColor: Colors.cyan,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 12,
     elevation: 8,
-    width: '100%',
   },
   askButtonDisabled: {
     opacity: 0.5,
@@ -177,7 +171,8 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   askText: {
-    fontSize: 17,
+    flexShrink: 1,
+    fontSize: 15,
     fontWeight: '700',
     color: Colors.black,
   },
@@ -254,20 +249,5 @@ const styles = StyleSheet.create({
     fontSize: 22,
     color: Colors.white,
     fontWeight: 'bold',
-  },
-
-  // Thinking
-  thinkingContainer: {
-    alignItems: 'center',
-    gap: Spacing.md,
-  },
-  spinnerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  thinkingText: {
-    fontSize: 14,
-    color: Colors.textMuted,
   },
 });

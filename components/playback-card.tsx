@@ -8,7 +8,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 
 // The less frequent controls, at the top of the player: seek, skip forward, speed and
-// Q&A history. Play/pause and skip back sit at the bottom (TransportControls), next to Ask.
+// Q&A history. Play/pause and skip back sit below them (TransportControls), next to Ask.
 interface Props {
   /** The episode has loaded (and reached its resume point). Deliberately not expo-audio's
    * `isLoaded`: on Android that goes false whenever ExoPlayer fetches more audio, which it

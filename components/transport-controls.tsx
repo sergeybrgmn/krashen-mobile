@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -18,22 +19,27 @@ interface Props {
   onTogglePlay: () => void;
   /** Back to the start of the phrase being spoken, or the one before it. */
   onBack: () => void;
+  /** Shown to the right of play/pause (the Ask button). */
+  trailing?: ReactNode;
 }
 
-// The frequent playback actions, at the bottom of the player within thumb reach:
-// pause to read or tap a word, and go back to hear the phrase again.
-export function TransportControls({ isPlaying, disabled, onTogglePlay, onBack }: Props) {
+// The frequent actions, right above the transcript: pause to read or tap a word, go back
+// to hear the phrase again, and ask. Play/pause is centred; back and the trailing control
+// sit in equal slots either side of it, so their widths never push it off centre.
+export function TransportControls({ isPlaying, disabled, onTogglePlay, onBack, trailing }: Props) {
   const { t } = useTranslation();
   return (
     <View style={styles.row}>
-      <Pressable
-        style={[styles.skipButton, disabled && styles.disabled]}
-        onPress={onBack}
-        disabled={disabled}
-        accessibilityLabel={t('player.backOnePhrase')}
-      >
-        <Ionicons name="play-skip-back" size={20} color={Colors.textSecondary} />
-      </Pressable>
+      <View style={styles.side}>
+        <Pressable
+          style={[styles.skipButton, disabled && styles.disabled]}
+          onPress={onBack}
+          disabled={disabled}
+          accessibilityLabel={t('player.backOnePhrase')}
+        >
+          <Ionicons name="play-skip-back" size={20} color={Colors.textSecondary} />
+        </Pressable>
+      </View>
 
       <Pressable
         style={[styles.playButton, disabled && styles.disabled]}
@@ -49,6 +55,8 @@ export function TransportControls({ isPlaying, disabled, onTogglePlay, onBack }:
           <View style={styles.playTriangle} />
         )}
       </Pressable>
+
+      <View style={styles.side}>{trailing}</View>
     </View>
   );
 }
@@ -58,6 +66,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
+  },
+  side: {
+    flex: 1,
+    alignItems: 'center',
   },
   skipButton: {
     minWidth: Sizes.skipButton,

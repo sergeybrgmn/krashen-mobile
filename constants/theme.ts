@@ -42,7 +42,7 @@ export const Radii = {
 export const Sizes = {
   playPauseButton: 64,
   skipButton: 56,
-  askButton: { minHeight: 56, minWidth: 180 },
+  askButton: { minHeight: 48, minWidth: 96 },
   cancelButton: 48,
   sendButton: 56,
   podcastCard: 140,
