@@ -671,11 +671,6 @@ export default function PlayerScreen() {
             trailing={askControls}
           />
         )}
-        {!isSignedIn && !recorder.isRecording && !pendingRecordingUri && (
-          <ThemedText style={styles.askGuestPrompt}>
-            {t('player.askGuestPrompt')}
-          </ThemedText>
-        )}
 
         {/* Transcript */}
         <View ref={transcriptRef} collapsable={false} style={styles.transcript}>
@@ -850,11 +845,5 @@ const styles = StyleSheet.create({
   transcript: {
     flex: 1,
     minHeight: 120,
-  },
-  askGuestPrompt: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.textMuted,
-    textAlign: 'center',
   },
 });

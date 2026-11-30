@@ -33,8 +33,7 @@
     "backOnePhrase": "Volver a la frase anterior",
     "explanationsChip": "Explicaciones: {{language}}",
     "audioUnavailable": "Audio del episodio no disponible.",
-    "loadingAudio": "Cargando audio...",
-    "askGuestPrompt": "Pregunta sobre cualquier cosa que no hayas entendido: Krashen responde al instante."
+    "loadingAudio": "Cargando audio..."
   },
   "ask": {
     "button": "Preguntar",

@@ -33,8 +33,7 @@
     "backOnePhrase": "Back to the previous phrase",
     "explanationsChip": "Explanations: {{language}}",
     "audioUnavailable": "Episode audio unavailable.",
-    "loadingAudio": "Loading audio...",
-    "askGuestPrompt": "Ask about anything you didn't catch — Krashen answers instantly."
+    "loadingAudio": "Loading audio..."
   },
   "ask": {
     "button": "Ask",
