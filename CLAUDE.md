@@ -58,7 +58,8 @@ Base URL configurable via `EXPO_PUBLIC_API_BASE_URL` (default: `https://pregunta
 | GET | `/api/podcast/{id}/episodes` | No |
 | GET | `/api/episode/{id}/data?target_language={lang}` | No |
 | GET | `/api/episode/{id}/questions` | Bearer JWT (Clerk) |
-| POST | `/api/ask` | Bearer JWT (Clerk) |
+| POST | `/api/ask` | Bearer JWT (Clerk) — no longer used by the app; kept for installed builds |
+| POST | `/api/ask/stream` | Bearer JWT (Clerk) — the answer as server-sent events, see `code_tasks/streaming_answers.md` |
 
 ### Auth
 
