@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnswerModal } from '@/components/answer-modal';
+import { AnswerModal, type AskResult } from '@/components/answer-modal';
 import { AskControls } from '@/components/ask-controls';
 import {
   CoachMark,
@@ -26,6 +26,7 @@ import { QuestionHistoryModal } from '@/components/question-history-modal';
 import { LanguageChoiceModal } from '@/components/language-choice-modal';
 import { PlaybackCard } from '@/components/playback-card';
 import { ProfileDrawer } from '@/components/profile-drawer';
+import { visibleAnswer } from '@/components/qa-fields';
 import { ThemedText } from '@/components/themed-text';
 import {
   TranscriptPanel,
@@ -41,7 +42,6 @@ import { getLanguageName } from '@/constants/languages';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useAudioPlayer } from '@/hooks/use-audio-player';
 import { useAudioRecorder } from '@/hooks/use-audio-recorder';
-import { useAskQuestion } from '@/hooks/use-ask-question';
 import { useEpisodeData } from '@/hooks/use-episode-data';
 import { useExplanationLanguage } from '@/hooks/use-explanation-language';
 import { useMe } from '@/hooks/use-me';
@@ -51,7 +51,6 @@ import { useSavedWords } from '@/hooks/use-saved-words';
 import { useWakeLock } from '@/hooks/use-wake-lock';
 import {
   ApiError,
-  AskResponse,
   Episode,
   Podcast,
   WordExplanation,
@@ -61,9 +60,16 @@ import {
   fetchEpisodes,
 } from '@/services/api';
 import { posthog } from '@/services/analytics';
+import {
+  type AskStreamError,
+  type AskStreamResult,
+  streamQuestion,
+} from '@/services/ask-stream';
 import { SavedProgress, loadProgress, resumePosition } from '@/services/playback-progress';
 
 const MAX_RECORDING_MS = 20_000;
+// A streaming answer reaches the screen in batches at most this often.
+const REVEAL_INTERVAL_MS = 50;
 
 export default function PlayerScreen() {
   const { podcastId, episodeId, targetLanguage: initialTargetLanguage } = useLocalSearchParams<{
@@ -106,7 +112,6 @@ export default function PlayerScreen() {
       posthog?.capture('question_recording_interrupted', { episode_id: episodeId });
     },
   });
-  const askQuestion = useAskQuestion();
   const { me, refetch: refetchMe } = useMe();
   const { saveExplanationLanguage } = useExplanationLanguage();
   const presentPaywall = usePaywall();
@@ -117,7 +122,15 @@ export default function PlayerScreen() {
     pending: savePending,
   } = useSavedWords(episodeId, targetLanguage ?? undefined);
 
-  const [askResult, setAskResult] = useState<AskResponse | null>(null);
+  const [askResult, setAskResult] = useState<AskResult | null>(null);
+  // From send until the answer's `done` or `error`, even behind a closed answer modal:
+  // the "Thinking" pill keeps Ask disabled until then.
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  // Each question gets a new id. Only the stream whose id is in liveStreamRef may touch
+  // the answer modal; closing the modal (or leaving the screen) clears it.
+  const streamSeqRef = useRef(0);
+  const liveStreamRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [selectedWord, setSelectedWord] = useState<
     { word: WordExplanation; segmentIndex: number } | null
@@ -475,8 +488,53 @@ export default function PlayerScreen() {
     recorder.cancel();
   }, [recorder]);
 
+  const stopReveal = useCallback(() => {
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+  }, []);
+
+  // Leaving the screen: a stream still running finishes (and is saved) on its own, but
+  // no longer touches this screen.
+  useEffect(
+    () => () => {
+      liveStreamRef.current = null;
+      stopReveal();
+    },
+    [stopReveal],
+  );
+
+  // Closing mid-answer only hides it: the request keeps going, and the answer is saved
+  // and counted when it completes. Nothing reopens the modal.
+  const handleCloseAnswer = useCallback(() => {
+    liveStreamRef.current = null;
+    stopReveal();
+    setAskResult(null);
+  }, [stopReveal]);
+
   const submitRecording = useCallback(async (uri: string) => {
     if (!episodeId) return;
+    const id = ++streamSeqRef.current;
+    liveStreamRef.current = id;
+    const isLive = () => liveStreamRef.current === id;
+    stopReveal();
+
+    // The answer so far, and when it last reached the screen.
+    let answer = '';
+    let lastReveal = 0;
+    // Telemetry: when the question was sent, and how long until each milestone.
+    let sentAt = 0;
+    let questionMs: number | undefined;
+    let firstTextMs: number | undefined;
+
+    const reveal = () => {
+      revealTimerRef.current = null;
+      lastReveal = Date.now();
+      const text = answer;
+      if (isLive()) setAskResult((prev) => prev && { ...prev, answer: text });
+    };
+
     try {
       const jwtTemplate = process.env.EXPO_PUBLIC_CLERK_JWT_TEMPLATE;
       const token = await getToken(jwtTemplate ? { template: jwtTemplate } : undefined);
@@ -484,19 +542,88 @@ export default function PlayerScreen() {
         setErrorModal({ message: t('errors.unauthorized'), isAuth: true });
         return;
       }
-      const result = await askQuestion.submit(
-        token,
-        episodeId,
-        player.position,
-        responseLanguage,
-        uri,
-      );
-      setAskResult(result);
-      // Refresh quota so the gate in handleAskStart stays current.
+      sentAt = Date.now();
+      setIsSubmitting(true);
+      let result: AskStreamResult;
+      try {
+        result = await streamQuestion(
+          {
+            token,
+            episodeId,
+            timestamp: player.position,
+            responseLanguage,
+            audioUri: uri,
+          },
+          {
+            onQuestion: (question) => {
+              questionMs = Date.now() - sentAt;
+              // Opens the answer modal, the answer still to come.
+              if (isLive()) {
+                setAskResult({ question, answer: '', streaming: true, incomplete: false });
+              }
+            },
+            onDelta: (text) => {
+              answer += text;
+              if (firstTextMs === undefined && visibleAnswer(answer) !== '') {
+                firstTextMs = Date.now() - sentAt;
+              }
+              if (!isLive() || revealTimerRef.current !== null) return;
+              const wait = lastReveal + REVEAL_INTERVAL_MS - Date.now();
+              if (wait <= 0) reveal();
+              else revealTimerRef.current = setTimeout(reveal, wait);
+            },
+          },
+        );
+      } finally {
+        // However the stream ended, no reveal is left pending, and the pill is idle
+        // again before any error UI shows, as before.
+        setIsSubmitting(false);
+        stopReveal();
+      }
+      const totalMs = Date.now() - sentAt;
+      if (isLive()) {
+        setAskResult({
+          question: result.question,
+          answer: result.answer,
+          streaming: false,
+          incomplete: false,
+        });
+      }
+      // Refresh quota so the gate in handleAskStart stays current. A dismissed answer
+      // was counted all the same.
       void refetchMe();
+      posthog?.capture('question_sent', {
+        episode_id: episodeId,
+        streamed: true,
+        // null only if `done` came without a `question`, which the contract rules out.
+        question_ms: questionMs ?? null,
+        first_text_ms: firstTextMs ?? totalMs,
+        total_ms: totalMs,
+      });
     } catch (e: unknown) {
       const status = (e as { status?: number }).status;
       const detail = (e as { detail?: { code?: string; message?: string; reset_at?: string } }).detail;
+      const failure = e as Partial<AskStreamError>;
+      if (failure.kind) {
+        posthog?.capture('question_send_failed', {
+          episode_id: episodeId,
+          stage: failure.questionReceived ? 'during_answer' : 'before_answer',
+          error_name: failure.kind === 'server' ? (failure.code ?? 'server') : failure.kind,
+          ...(status ? { http_status: status } : {}),
+          elapsed_ms: Date.now() - sentAt,
+        });
+      }
+      if (failure.questionReceived) {
+        // The modal is already open: it keeps what arrived, with a note under it, and
+        // no error modal goes on top. Nothing was saved or counted.
+        const text = answer;
+        if (isLive()) {
+          setAskResult(
+            (prev) => prev && { ...prev, answer: text, streaming: false, incomplete: true },
+          );
+        }
+        return;
+      }
       if (status === 401) {
         setErrorModal({ message: t('errors.unauthorized'), isAuth: true });
       } else if (status === 403 && detail?.code === 'pro_weekly_limit_reached') {
@@ -527,7 +654,17 @@ export default function PlayerScreen() {
         });
       }
     }
-  }, [episodeId, getToken, askQuestion, player.position, responseLanguage, presentPaywall, refetchMe, t, i18n.language]);
+  }, [
+    episodeId,
+    getToken,
+    player.position,
+    responseLanguage,
+    presentPaywall,
+    refetchMe,
+    t,
+    i18n.language,
+    stopReveal,
+  ]);
 
   const handleAskSend = useCallback(async () => {
     const uri = await recorder.stop();
@@ -575,7 +712,7 @@ export default function PlayerScreen() {
     <View ref={askRef} collapsable={false}>
       <AskControls
         isRecording={recorder.isRecording}
-        isSubmitting={askQuestion.isSubmitting}
+        isSubmitting={isSubmitting}
         awaitingConfirmation={!!pendingRecordingUri}
         disabled={!episodeId}
         elapsedMs={recorder.elapsedMs}
@@ -710,7 +847,7 @@ export default function PlayerScreen() {
       </View>
 
       {/* Fresh answer to a just-asked question */}
-      <AnswerModal result={askResult} onClose={() => setAskResult(null)} />
+      <AnswerModal result={askResult} onClose={handleCloseAnswer} />
 
       {/* Q&A history for this episode */}
       <QuestionHistoryModal

@@ -132,6 +132,40 @@ export function QAFields({ question, answer }: Props) {
   );
 }
 
+/** How much of an answer that is still arriving to show: up to the last whitespace,
+ * so no word appears half-written, with any `**`, `*` or `` ` `` left open closed for
+ * now, so raw markup never flashes. Showing whole sentences or lines instead would be
+ * a change here alone. */
+export function visibleAnswer(text: string): string {
+  // Cut at the last whitespace. A trailing line holding only a list marker goes too:
+  // a lone `*` or `-` under a paragraph renders as text (or a heading underline)
+  // until its first word arrives.
+  const shown = text
+    .replace(/\S*$/, '')
+    .trimEnd()
+    .replace(/(^|\n)[ \t]*(?:[*+-]|\d+[.)])$/, '')
+    .trimEnd();
+
+  // An open code span is innermost: close it first. Asterisks inside code spans,
+  // open or closed, are literal and don't count.
+  let closing = '';
+  let markup = shown;
+  if ((shown.match(/`/g) ?? []).length % 2 === 1) {
+    closing = '`';
+    markup = shown.slice(0, shown.lastIndexOf('`'));
+  }
+  markup = markup.replace(/`[^`]*`/g, '');
+
+  const doubles = (markup.match(/\*\*/g) ?? []).length;
+  const rest = markup.replace(/\*\*/g, '');
+  const bullets = (rest.match(/^[ \t]*\* /gm) ?? []).length;
+  const singles = (rest.match(/\*/g) ?? []).length - bullets;
+  // `*` + `**` and `**` + `*` are the same `***`, so the order between them is moot.
+  if (singles % 2 === 1) closing += '*';
+  if (doubles % 2 === 1) closing += '**';
+  return shown + closing;
+}
+
 const styles = StyleSheet.create({
   container: {
     gap: Spacing.lg,

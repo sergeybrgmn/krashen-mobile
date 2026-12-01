@@ -1,4 +1,4 @@
-const API_BASE_URL =
+export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://pregunta.app';
 
 export interface Podcast {
@@ -247,46 +247,6 @@ export async function deleteMe(token: string): Promise<void> {
     err.status = res.status;
     throw err;
   }
-}
-
-export async function submitQuestion(
-  token: string,
-  episodeId: string,
-  timestamp: number,
-  responseLanguage: string,
-  audioUri: string,
-): Promise<AskResponse> {
-  const formData = new FormData();
-  formData.append('episode_id', episodeId);
-  formData.append('timestamp', String(timestamp));
-  formData.append('response_language', responseLanguage);
-  formData.append('question_audio', {
-    uri: audioUri,
-    type: 'audio/mp4',
-    name: 'q.m4a',
-  } as unknown as Blob);
-
-  const res = await fetch(`${API_BASE_URL}/api/ask`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const err = new Error(`API ${res.status}`) as Error & {
-      status: number;
-      detail?: { code?: string; message?: string; reset_at?: string };
-    };
-    err.status = res.status;
-    if (res.status === 403) {
-      try {
-        const body = await res.json();
-        err.detail = body.detail;
-      } catch { /* ignore parse errors */ }
-    }
-    throw err;
-  }
-  return res.json();
 }
 
 /** Save a word to the user's personal vocabulary. Idempotent server-side —

@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Animated, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+import { PulsingDot } from '@/components/pulsing-dot';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Radii, Sizes, Spacing } from '@/constants/theme';
 
@@ -27,33 +27,6 @@ function formatTime(ms: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-}
-
-function PulsingDot() {
-  const anim = useRef(new Animated.Value(0.4)).current;
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(anim, {
-          toValue: 1,
-          duration: 600,
-          useNativeDriver: true,
-        }),
-        Animated.timing(anim, {
-          toValue: 0.4,
-          duration: 600,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-
-  return (
-    <Animated.View style={[styles.dot, { opacity: anim }]} />
-  );
 }
 
 export function AskControls({
@@ -82,7 +55,7 @@ export function AskControls({
         </Pressable>
 
         <View style={styles.listeningCenter}>
-          <PulsingDot />
+          <PulsingDot color={Colors.orange} size={10} />
           <ThemedText style={[styles.timer, nearLimit && styles.timerAmber]}>
             {formatTime(elapsedMs)} / {formatTime(maxDurationMs)}
           </ThemedText>
@@ -212,12 +185,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.sm,
-  },
-  dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: Colors.orange,
   },
   timer: {
     fontSize: 15,
