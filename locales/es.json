@@ -49,7 +49,7 @@
     "historyEmpty": "Aún no has hecho preguntas en este episodio.",
     "historyError": "No se pudieron cargar tus preguntas.",
     "askedAt": "Preguntado el {{date}}",
-    "incomplete": "Se perdió la conexión y la respuesta quedó incompleta. No se ha contado: vuelve a preguntar."
+    "incomplete": "La respuesta se cortó a medias. No se ha contado: vuelve a preguntar."
   },
   "wordModal": {
     "translation": "Traducción",

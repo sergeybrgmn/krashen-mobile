@@ -31,9 +31,9 @@ fills in over ~0.1 s. If Sergey wants whole sentences or lines instead, it's a c
 History and counted when it completes, as if the listener had stayed. Nothing reopens the
 modal.
 
-**The connection drops mid-answer:** the modal keeps what arrived and shows, under it, "The
-connection dropped, so the answer is incomplete. It wasn't counted, so ask again." The server
-saves nothing and counts nothing in that case.
+**The answer breaks off midway** (the connection drops, or the server reports an `error`):
+the modal keeps what arrived and shows, under it, "The answer stopped partway. It wasn't
+counted, so ask again." The server saves nothing and counts nothing in that case.
 
 ## Wire contract (pinned)
 
@@ -45,7 +45,9 @@ body as `/api/ask`: 401; 403 with `detail.code` (`free_tier_exhausted` /
 `pro_weekly_limit_reached` + `reset_at`); 400; 413; 500. The quota gate, the transcript check,
 the upload and **speech-to-text all finish before the response starts**.
 
-**Success:** `200`, `Content-Type: text/event-stream; charset=utf-8`. The body is Server-Sent
+**Success:** `200`, `Content-Type: text/event-stream; charset=utf-8` (plus
+`Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`,
+`X-Content-Type-Options: nosniff`). The body is Server-Sent
 Events: each event is `event: <name>\ndata: <one line of JSON>\n\n`. In order:
 
 | Event | `data` | When |
@@ -118,9 +120,8 @@ Events: each event is `event: <name>\ndata: <one line of JSON>\n\n`. In order:
   `ask-controls.tsx`: cyan, 8 px). Don't render `t('qa.noAnswer')` while streaming: an empty
   answer that's still arriving is not "no answer".
 - `incomplete` → the note under the answer, muted 13 pt: new key `qa.incomplete`,
-  en "The connection dropped, so the answer is incomplete. It wasn't counted, so ask again.",
-  es "Se perdió la conexión y la respuesta quedó incompleta. No se ha contado: vuelve a
-  preguntar."
+  en "The answer stopped partway. It wasn't counted, so ask again.",
+  es "La respuesta se cortó a medias. No se ha contado: vuelve a preguntar."
 - `visibleAnswer(text)`: cut at the last whitespace, then close dangling Markdown: an odd count
   of `**` → append `**`. After removing `**`, an odd count of `*` that isn't a list bullet
   (`*` + space at the start of a line) → append `*`. An odd count of backticks → append a
@@ -153,7 +154,7 @@ Needs the backend branch deployed to prod (it's additive), or a local backend.
   `first_text_ms` is well under `total_ms`.
 - Close the modal mid-answer → it stays closed, and the question appears in History once
   finished.
-- Airplane mode mid-answer → the partial answer and the "connection dropped" note;
+- Airplane mode mid-answer → the partial answer and the "stopped partway" note;
   `questions_left` unchanged; nothing new in History.
 - Free user at 0 questions → paywall, as today. Pro weekly cap → message with the reset date.
 - Guest → Ask still routes to sign-in (unchanged).

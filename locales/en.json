@@ -49,7 +49,7 @@
     "historyEmpty": "You haven't asked any questions in this episode yet.",
     "historyError": "Couldn't load your questions.",
     "askedAt": "Asked on {{date}}",
-    "incomplete": "The connection dropped, so the answer is incomplete. It wasn't counted, so ask again."
+    "incomplete": "The answer stopped partway. It wasn't counted, so ask again."
   },
   "wordModal": {
     "translation": "Translation",
