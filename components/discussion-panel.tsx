@@ -45,10 +45,13 @@ export function DiscussionPanel({ discussion, onClose }: Props) {
   const [viewportHeight, setViewportHeight] = useState(0);
   // What was last laid out, for deciding when and where to scroll; never rendered.
   const layout = useRef({ viewport: 0, content: 0, turnTop: new Map<string, number>() });
-  // The turn whose question still has to be scrolled to the top, if any.
-  const scrollTarget = useRef<string | null>(null);
-  // The first scroll lands a discussion just opened on its last turn: a jump, not a glide
-  // through everything above it. Later ones follow a new question, and glide.
+  // The turn whose question still has to be scrolled to the top, if any. Only a new
+  // question glides there; the rest jump.
+  const scrollTarget = useRef<{ key: string; animated: boolean } | null>(null);
+  // The turn last brought to the top, until the listener scrolls. If the panel's height
+  // changes meanwhile (the controls above it change size), iOS clamps the offset before
+  // the last turn's minHeight catches up, and the question would end short of the top.
+  const pinned = useRef<string | null>(null);
   const hasScrolled = useRef(false);
 
   const lastKey = turns.length > 0 ? turns[turns.length - 1].key : null;
@@ -57,20 +60,24 @@ export function DiscussionPanel({ discussion, onClose }: Props) {
   // the top: earlier, the scroll would stop short of it. Each layout callback tries again.
   // The point of slack absorbs layout rounding to the pixel grid.
   const tryScroll = useCallback(() => {
-    const key = scrollTarget.current;
-    if (key === null) return;
+    const target = scrollTarget.current;
+    if (target === null) return;
     const { viewport, content, turnTop } = layout.current;
-    const y = turnTop.get(key);
+    const y = turnTop.get(target.key);
     if (viewport <= 0 || y === undefined || content + 1 < y + viewport) return;
     scrollTarget.current = null;
-    scrollRef.current?.scrollTo({ y, animated: hasScrolled.current });
+    pinned.current = target.key;
     hasScrolled.current = true;
+    scrollRef.current?.scrollTo({ y, animated: target.animated });
   }, []);
 
   // A new last turn (a question just asked), or the panel just opened: bring the last
-  // question to the top. An answer filling in changes neither, so it never scrolls.
+  // question to the top. An answer filling in changes neither, so it never scrolls. The
+  // first scroll lands a discussion just opened on its last turn: a jump, not a glide
+  // through everything above it.
   useEffect(() => {
-    scrollTarget.current = lastKey;
+    scrollTarget.current =
+      lastKey === null ? null : { key: lastKey, animated: hasScrolled.current };
     tryScroll();
   }, [lastKey, tryScroll]);
 
@@ -93,8 +100,14 @@ export function DiscussionPanel({ discussion, onClose }: Props) {
         ref={scrollRef}
         style={styles.scroll}
         showsVerticalScrollIndicator={false}
+        onScrollBeginDrag={() => {
+          pinned.current = null;
+        }}
         onLayout={(e) => {
           const { height } = e.nativeEvent.layout;
+          if (height !== layout.current.viewport && pinned.current && !scrollTarget.current) {
+            scrollTarget.current = { key: pinned.current, animated: false };
+          }
           layout.current.viewport = height;
           setViewportHeight(height);
           tryScroll();
