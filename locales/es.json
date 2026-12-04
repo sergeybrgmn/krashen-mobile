@@ -41,11 +41,11 @@
     "timeUp": "Tiempo agotado — ¿enviar o repetir?"
   },
   "qa": {
-    "historyButton": "Preguntas",
-    "historyTitle": "Conversaciones",
+    "historyButton": "Chats",
+    "historyTitle": "Chats",
     "historyEmpty": "Todavía no has preguntado nada en este episodio.",
     "turnCount": "{{count}} preguntas",
-    "historyError": "No se pudieron cargar tus preguntas.",
+    "historyError": "No se pudieron cargar tus chats.",
     "incomplete": "La respuesta se cortó a medias. No se ha contado: vuelve a preguntar."
   },
   "discussion": {

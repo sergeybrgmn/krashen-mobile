@@ -41,11 +41,11 @@
     "timeUp": "Time's up — send or redo?"
   },
   "qa": {
-    "historyButton": "Questions",
-    "historyTitle": "Discussions",
+    "historyButton": "Chats",
+    "historyTitle": "Chats",
     "historyEmpty": "You haven't asked anything in this episode yet.",
     "turnCount": "{{count}} questions",
-    "historyError": "Couldn't load your questions.",
+    "historyError": "Couldn't load your chats.",
     "incomplete": "The answer stopped partway. It wasn't counted, so ask again."
   },
   "discussion": {
