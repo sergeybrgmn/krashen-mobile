@@ -317,8 +317,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Up against the answer it reads: the Markdown paragraph above ends with a 12 pt margin.
   turnSpeechButton: {
     alignSelf: 'flex-end',
+    marginTop: -Spacing.md,
   },
   disabled: {
     opacity: 0.4,
