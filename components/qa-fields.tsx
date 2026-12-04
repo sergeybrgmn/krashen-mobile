@@ -133,9 +133,11 @@ export function visibleAnswer(text: string): string {
     .replace(/(^|\n)[ \t]*(?:[*+-]|\d+[.)])$/, '')
     .trimEnd();
   // A Markdown link still arriving (`[label…` or `[label](https://…` without its `)`) would
-  // show as raw brackets until it is whole: hold it back from its `[`.
+  // show as raw brackets until it is whole: hold it back from its `[`. Only while it can
+  // still become a link: once something other than `(` follows the `]`, it is a plain
+  // bracket (a pronunciation like [ˈxamon], a [sic]) and the text after it must keep coming.
   const linkStart = shown.lastIndexOf('[');
-  if (linkStart !== -1 && !/^\[[^\]\n]*\]\([^)\s]*\)/.test(shown.slice(linkStart))) {
+  if (linkStart !== -1 && /^\[[^\]\n]*(?:\](?:\([^)\s]*)?)?$/.test(shown.slice(linkStart))) {
     shown = shown.slice(0, linkStart).trimEnd();
   }
 
