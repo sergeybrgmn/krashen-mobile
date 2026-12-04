@@ -5,11 +5,6 @@ import Markdown from 'react-native-markdown-display';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 
-interface Props {
-  question: string;
-  answer: string | null;
-}
-
 /** The model answers in Markdown — nothing in `build_response_prompt` asks it
  * to, that is just the default output style — so bold, italics and lists have
  * to be rendered rather than printed. Plain <Text> showed the literal `**`
@@ -114,9 +109,13 @@ const answerMarkdownStyles = {
   },
 };
 
-/** Labeled question + answer text, shared by the fresh-answer modal and the
- * history detail view. */
-export function QAFields({ question, answer }: Props) {
+/** An answer, rendered as Markdown. */
+export function AnswerText({ text }: { text: string }) {
+  return <Markdown style={answerMarkdownStyles}>{text}</Markdown>;
+}
+
+/** Labeled question + answer text, for the history detail view. */
+export function QAFields({ question, answer }: { question: string; answer: string | null }) {
   const { t } = useTranslation();
   return (
     <View style={styles.container}>
@@ -126,7 +125,7 @@ export function QAFields({ question, answer }: Props) {
       </View>
       <View>
         <ThemedText style={styles.label}>{t('qa.answer')}</ThemedText>
-        <Markdown style={answerMarkdownStyles}>{answer ?? t('qa.noAnswer')}</Markdown>
+        <AnswerText text={answer ?? t('qa.noAnswer')} />
       </View>
     </View>
   );

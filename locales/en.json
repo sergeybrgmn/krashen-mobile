@@ -51,6 +51,9 @@
     "askedAt": "Asked on {{date}}",
     "incomplete": "The answer stopped partway. It wasn't counted, so ask again."
   },
+  "discussion": {
+    "backToTranscript": "Transcript"
+  },
   "wordModal": {
     "translation": "Translation",
     "meaning": "Meaning",

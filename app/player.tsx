@@ -7,13 +7,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
+  BackHandler,
   Pressable,
   StyleSheet,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnswerModal, type AskResult } from '@/components/answer-modal';
 import { AskControls } from '@/components/ask-controls';
 import {
   CoachMark,
@@ -21,6 +21,11 @@ import {
   HOLD_TIP_STORAGE_KEY,
   type CoachStep,
 } from '@/components/coach-mark';
+import {
+  DiscussionPanel,
+  type DiscussionTurn,
+  type OpenDiscussion,
+} from '@/components/discussion-panel';
 import { ErrorModal } from '@/components/error-modal';
 import { QuestionHistoryModal } from '@/components/question-history-modal';
 import { LanguageChoiceModal } from '@/components/language-choice-modal';
@@ -70,6 +75,27 @@ import { SavedProgress, loadProgress, resumePosition } from '@/services/playback
 const MAX_RECORDING_MS = 20_000;
 // A streaming answer reaches the screen in batches at most this often.
 const REVEAL_INTERVAL_MS = 50;
+
+/** Opens a discussion with `turn`, or adds it to the one open. An earlier turn the server
+ * never saved (a canned answer, or one that broke off) gives way to it. */
+function addTurn(prev: OpenDiscussion | null, turn: DiscussionTurn): OpenDiscussion {
+  if (!prev) return { conversationId: null, turns: [turn] };
+  return {
+    ...prev,
+    turns: [...prev.turns.filter((t) => t.id !== null || t.streaming), turn],
+  };
+}
+
+function updateTurn(
+  prev: OpenDiscussion,
+  key: string,
+  patch: Partial<DiscussionTurn>,
+): OpenDiscussion {
+  return {
+    ...prev,
+    turns: prev.turns.map((t) => (t.key === key ? { ...t, ...patch } : t)),
+  };
+}
 
 export default function PlayerScreen() {
   const { podcastId, episodeId, targetLanguage: initialTargetLanguage } = useLocalSearchParams<{
@@ -122,12 +148,15 @@ export default function PlayerScreen() {
     pending: savePending,
   } = useSavedWords(episodeId, targetLanguage ?? undefined);
 
-  const [askResult, setAskResult] = useState<AskResult | null>(null);
-  // From send until the answer's `done` or `error`, even behind a closed answer modal:
-  // the "Thinking" pill keeps Ask disabled until then.
+  // The discussion on screen in the transcript's place; null shows the transcript. Ask
+  // while one is open is a follow-up to it.
+  const [discussion, setDiscussion] = useState<OpenDiscussion | null>(null);
+  // From send until the answer's `done` or `error`, even behind a closed panel: the
+  // "Thinking" pill keeps Ask disabled until then, so only one turn is ever in flight.
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Each question gets a new id. Only the stream whose id is in liveStreamRef may touch
-  // the answer modal; closing the modal (or leaving the screen) clears it.
+  // the discussion; closing the panel, playing the episode or leaving the screen clears
+  // it.
   const streamSeqRef = useRef(0);
   const liveStreamRef = useRef<number | null>(null);
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -505,13 +534,46 @@ export default function PlayerScreen() {
     [stopReveal],
   );
 
-  // Closing mid-answer only hides it: the request keeps going, and the answer is saved
-  // and counted when it completes. Nothing reopens the modal.
-  const handleCloseAnswer = useCallback(() => {
-    liveStreamRef.current = null;
-    stopReveal();
-    setAskResult(null);
-  }, [stopReveal]);
+  // Brings the transcript back. Closing mid-answer only hides the answer: the request
+  // keeps going, and the turn is saved and counted when it completes. Nothing reopens
+  // the panel. Playing the episode does the same to a question still being thought
+  // about, whose discussion hasn't opened yet: a discussion is only ever on screen while
+  // the episode is paused.
+  const closeDiscussion = useCallback(
+    (by: 'button' | 'play' | 'back') => {
+      liveStreamRef.current = null;
+      stopReveal();
+      setPeek(null);
+      if (!discussion) return;
+      posthog?.capture('discussion_closed', {
+        episode_id: episodeId,
+        by,
+        turns: discussion.turns.length,
+      });
+      setDiscussion(null);
+    },
+    [discussion, episodeId, stopReveal],
+  );
+
+  // The episode starting to play, from the Play button, the lock screen or headphones.
+  // Only the change to playing counts.
+  const wasPlayingRef = useRef(player.isPlaying);
+  useEffect(() => {
+    const started = player.isPlaying && !wasPlayingRef.current;
+    wasPlayingRef.current = player.isPlaying;
+    if (started) closeDiscussion('play');
+  }, [player.isPlaying, closeDiscussion]);
+
+  // Android back closes the panel instead of leaving the screen.
+  const discussionOpen = discussion !== null;
+  useEffect(() => {
+    if (!discussionOpen) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeDiscussion('back');
+      return true;
+    });
+    return () => subscription.remove();
+  }, [discussionOpen, closeDiscussion]);
 
   const submitRecording = useCallback(async (uri: string) => {
     if (!episodeId) return;
@@ -519,6 +581,14 @@ export default function PlayerScreen() {
     liveStreamRef.current = id;
     const isLive = () => liveStreamRef.current === id;
     stopReveal();
+    // Asked while a saved discussion is on screen: a follow-up to it. Otherwise the
+    // question starts a new one.
+    const conversationId = discussion?.conversationId ?? null;
+    const isFollowUp = conversationId !== null;
+    const turnIndex = isFollowUp
+      ? (discussion?.turns.filter((turn) => turn.id !== null).length ?? 0) + 1
+      : 1;
+    const turnKey = `ask-${id}`;
 
     // The answer so far, and when it last reached the screen.
     let answer = '';
@@ -532,7 +602,7 @@ export default function PlayerScreen() {
       revealTimerRef.current = null;
       lastReveal = Date.now();
       const text = answer;
-      if (isLive()) setAskResult((prev) => prev && { ...prev, answer: text });
+      if (isLive()) setDiscussion((prev) => prev && updateTurn(prev, turnKey, { answer: text }));
     };
 
     try {
@@ -553,13 +623,25 @@ export default function PlayerScreen() {
             timestamp: player.position,
             responseLanguage,
             audioUri: uri,
+            ...(conversationId ? { conversationId } : {}),
           },
           {
             onQuestion: (question) => {
               questionMs = Date.now() - sentAt;
-              // Opens the answer modal, the answer still to come.
+              // Opens the discussion in the transcript's place, or adds the turn to the
+              // one open; the answer is still to come.
               if (isLive()) {
-                setAskResult({ question, answer: '', streaming: true, incomplete: false });
+                setPeek(null);
+                setDiscussion((prev) =>
+                  addTurn(prev, {
+                    key: turnKey,
+                    id: null,
+                    question,
+                    answer: '',
+                    streaming: true,
+                    incomplete: false,
+                  }),
+                );
               }
             },
             onDelta: (text) => {
@@ -582,19 +664,32 @@ export default function PlayerScreen() {
       }
       const totalMs = Date.now() - sentAt;
       if (isLive()) {
-        setAskResult({
-          question: result.question,
-          answer: result.answer,
-          streaming: false,
-          incomplete: false,
+        // The turn gets its saved id; a canned answer (null ids) leaves the discussion as
+        // it was, and its turn gives way to the next question.
+        setDiscussion((prev) => {
+          const done = {
+            id: result.questionId,
+            question: result.question,
+            answer: result.answer,
+            streaming: false,
+            incomplete: false,
+          };
+          // Without a `question` event first (the contract rules that out) the turn
+          // isn't there yet.
+          const next = prev?.turns.some((turn) => turn.key === turnKey)
+            ? updateTurn(prev, turnKey, done)
+            : addTurn(prev, { key: turnKey, ...done });
+          return { ...next, conversationId: result.conversationId ?? next.conversationId };
         });
       }
-      // Refresh quota so the gate in handleAskStart stays current. A dismissed answer
-      // was counted all the same.
+      // Refresh quota so the gate in handleAskStart stays current. A hidden answer was
+      // counted all the same.
       void refetchMe();
       posthog?.capture('question_sent', {
         episode_id: episodeId,
         streamed: true,
+        is_follow_up: isFollowUp,
+        turn_index: turnIndex,
         // null only if `done` came without a `question`, which the contract rules out.
         question_ms: questionMs ?? null,
         first_text_ms: firstTextMs ?? totalMs,
@@ -607,6 +702,7 @@ export default function PlayerScreen() {
       if (failure.kind) {
         posthog?.capture('question_send_failed', {
           episode_id: episodeId,
+          is_follow_up: isFollowUp,
           stage: failure.questionReceived ? 'during_answer' : 'before_answer',
           error_name: failure.kind === 'server' ? (failure.code ?? 'server') : failure.kind,
           ...(status ? { http_status: status } : {}),
@@ -614,12 +710,15 @@ export default function PlayerScreen() {
         });
       }
       if (failure.questionReceived) {
-        // The modal is already open: it keeps what arrived, with a note under it, and
-        // no error modal goes on top. Nothing was saved or counted.
+        // The turn is already on screen: it keeps what arrived, with a note under it, and
+        // no error modal goes on top. Nothing was saved or counted, and the next question
+        // takes its place.
         const text = answer;
         if (isLive()) {
-          setAskResult(
-            (prev) => prev && { ...prev, answer: text, streaming: false, incomplete: true },
+          setDiscussion(
+            (prev) =>
+              prev &&
+              updateTurn(prev, turnKey, { answer: text, streaming: false, incomplete: true }),
           );
         }
         return;
@@ -656,6 +755,7 @@ export default function PlayerScreen() {
     }
   }, [
     episodeId,
+    discussion,
     getToken,
     player.position,
     responseLanguage,
@@ -809,18 +909,25 @@ export default function PlayerScreen() {
           />
         )}
 
-        {/* Transcript */}
+        {/* Transcript, or the discussion in its place while the episode is paused */}
         <View ref={transcriptRef} collapsable={false} style={styles.transcript}>
-          <TranscriptPanel
-            segments={segments}
-            explanations={explanations}
-            currentTime={player.position}
-            transcriptWindow={transcriptWindow}
-            loading={dataLoading}
-            onWordPress={handleWordPress}
-            onWordHold={handleWordHold}
-            onWordRelease={handleWordRelease}
-          />
+          {discussion ? (
+            <DiscussionPanel
+              discussion={discussion}
+              onClose={() => closeDiscussion('button')}
+            />
+          ) : (
+            <TranscriptPanel
+              segments={segments}
+              explanations={explanations}
+              currentTime={player.position}
+              transcriptWindow={transcriptWindow}
+              loading={dataLoading}
+              onWordPress={handleWordPress}
+              onWordHold={handleWordHold}
+              onWordRelease={handleWordRelease}
+            />
+          )}
         </View>
       </View>
 
@@ -834,7 +941,7 @@ export default function PlayerScreen() {
           )
         }
       >
-        {peek && (
+        {peek && !discussion && (
           <WordPeek
             key={peek.key}
             text={peek.text}
@@ -845,9 +952,6 @@ export default function PlayerScreen() {
           />
         )}
       </View>
-
-      {/* Fresh answer to a just-asked question */}
-      <AnswerModal result={askResult} onClose={handleCloseAnswer} />
 
       {/* Q&A history for this episode */}
       <QuestionHistoryModal

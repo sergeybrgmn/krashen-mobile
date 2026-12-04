@@ -51,6 +51,9 @@
     "askedAt": "Preguntado el {{date}}",
     "incomplete": "La respuesta se cortó a medias. No se ha contado: vuelve a preguntar."
   },
+  "discussion": {
+    "backToTranscript": "Transcripción"
+  },
   "wordModal": {
     "translation": "Traducción",
     "meaning": "Significado",
