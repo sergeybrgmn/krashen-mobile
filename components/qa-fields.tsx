@@ -1,4 +1,4 @@
-import Markdown from 'react-native-markdown-display';
+import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { Colors, Radii, Spacing } from '@/constants/theme';
 
@@ -106,9 +106,17 @@ const answerMarkdownStyles = {
   },
 };
 
+// The library's own parser options plus `linkify`: a bare https://… address in an answer is a
+// tappable link too, not only a [label](url) one. A tap opens it in the browser.
+const answerMarkdownIt = MarkdownIt({ typographer: true, linkify: true });
+
 /** An answer, rendered as Markdown. */
 export function AnswerText({ text }: { text: string }) {
-  return <Markdown style={answerMarkdownStyles}>{text}</Markdown>;
+  return (
+    <Markdown style={answerMarkdownStyles} markdownit={answerMarkdownIt}>
+      {text}
+    </Markdown>
+  );
 }
 
 /** How much of an answer that is still arriving to show: up to the last whitespace,
@@ -119,11 +127,17 @@ export function visibleAnswer(text: string): string {
   // Cut at the last whitespace. A trailing line holding only a list marker goes too:
   // a lone `*` or `-` under a paragraph renders as text (or a heading underline)
   // until its first word arrives.
-  const shown = text
+  let shown = text
     .replace(/\S*$/, '')
     .trimEnd()
     .replace(/(^|\n)[ \t]*(?:[*+-]|\d+[.)])$/, '')
     .trimEnd();
+  // A Markdown link still arriving (`[label…` or `[label](https://…` without its `)`) would
+  // show as raw brackets until it is whole: hold it back from its `[`.
+  const linkStart = shown.lastIndexOf('[');
+  if (linkStart !== -1 && !/^\[[^\]\n]*\]\([^)\s]*\)/.test(shown.slice(linkStart))) {
+    shown = shown.slice(0, linkStart).trimEnd();
+  }
 
   // An open code span is innermost: close it first. Asterisks inside code spans,
   // open or closed, are literal and don't count.
