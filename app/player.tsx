@@ -959,7 +959,12 @@ export default function PlayerScreen() {
           <TransportControls
             isPlaying={player.isPlaying}
             disabled={!episode?.audio_url || !player.ready}
-            onTogglePlay={player.togglePlayPause}
+            onTogglePlay={() => {
+              // Speech would otherwise run on under the episode until the next status update
+              // closes the panel (up to ~250 ms). The lock screen and headphones still rely on that.
+              if (!player.isPlaying) stopSpeech();
+              void player.togglePlayPause();
+            }}
             onBack={handleBack}
             trailing={askControls}
           />
