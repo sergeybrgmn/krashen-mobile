@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { PulsingDot } from '@/components/pulsing-dot';
 import { AnswerText, visibleAnswer } from '@/components/qa-fields';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Radii, Spacing } from '@/constants/theme';
+import type { AnswerSpeech, SpeechPhase } from '@/hooks/use-answer-speech';
 
 export interface DiscussionTurn {
   /** Stays the same for as long as the turn is on screen: the saved id for a turn loaded
@@ -21,6 +22,9 @@ export interface DiscussionTurn {
   streaming: boolean;
   /** The stream broke after the question arrived. Not saved, not counted. */
   incomplete: boolean;
+  /** Asked while this panel was open, rather than loaded from History. Speech belongs to the
+   * moment of the answer: only a fresh turn with a saved id can be listened to. */
+  fresh: boolean;
 }
 
 export interface OpenDiscussion {
@@ -32,11 +36,36 @@ export interface OpenDiscussion {
 interface Props {
   discussion: OpenDiscussion;
   onClose: () => void;
+  /** Reads answers aloud. null when speech is switched off on the server: no Listen
+   * control is drawn anywhere. */
+  speech: AnswerSpeech | null;
+  /** A question is being recorded. Speech would go into the recording, so its controls
+   * can't be tapped until it ends. */
+  speechLocked: boolean;
+}
+
+/** A turn that can be read aloud: asked here, and saved. */
+function listenable(turn: DiscussionTurn): boolean {
+  return turn.fresh && turn.id !== null;
+}
+
+/** The speaker icon, a spinner from the tap until audio is heard, then a stop icon. Fixed in
+ * size, so the label beside it doesn't move. */
+function SpeechIcon({ phase, size, color }: { phase: SpeechPhase; size: number; color: string }) {
+  return (
+    <View style={[styles.speechIcon, { width: size + 4, height: size + 4 }]}>
+      {phase === 'loading' ? (
+        <ActivityIndicator size="small" color={color} />
+      ) : (
+        <Ionicons name={phase === 'playing' ? 'stop' : 'volume-high'} size={size} color={color} />
+      )}
+    </View>
+  );
 }
 
 /** A discussion, in the transcript's place under the row with Back, Play and Ask: its
  * turns, oldest first, the newest answer filling in as it arrives. */
-export function DiscussionPanel({ discussion, onClose }: Props) {
+export function DiscussionPanel({ discussion, onClose, speech, speechLocked }: Props) {
   const { t } = useTranslation();
   const { turns } = discussion;
   const scrollRef = useRef<ScrollView>(null);
@@ -54,7 +83,14 @@ export function DiscussionPanel({ discussion, onClose }: Props) {
   const pinned = useRef<string | null>(null);
   const hasScrolled = useRef(false);
 
-  const lastKey = turns.length > 0 ? turns[turns.length - 1].key : null;
+  const newest = turns.length > 0 ? turns[turns.length - 1] : null;
+  const lastKey = newest?.key ?? null;
+  // Listen in the strip reads the newest answer. It is drawn once that turn was asked here,
+  // disabled while the answer fills in, and goes if the server didn't save it.
+  const stripTurn =
+    speech && newest?.fresh && (newest.streaming || newest.id !== null) ? newest : null;
+  const phaseOf = (questionId: string | null): SpeechPhase =>
+    speech && questionId !== null && speech.activeId === questionId ? speech.phase : 'idle';
 
   // Only once the target's place is known and the content is tall enough for it to reach
   // the top: earlier, the scroll would stop short of it. Each layout callback tries again.
@@ -83,7 +119,6 @@ export function DiscussionPanel({ discussion, onClose }: Props) {
 
   return (
     <View style={styles.container}>
-      {/* The right side stays free for Listen. */}
       <View style={styles.strip}>
         <Pressable
           style={styles.backButton}
@@ -94,7 +129,19 @@ export function DiscussionPanel({ discussion, onClose }: Props) {
           <Ionicons name="close" size={18} color={Colors.cyan} />
           <ThemedText style={styles.backText}>{t('discussion.backToTranscript')}</ThemedText>
         </Pressable>
+        {speech && stripTurn && (
+          <ListenButton
+            phase={phaseOf(stripTurn.id)}
+            disabled={stripTurn.streaming || stripTurn.id === null || speechLocked}
+            onPress={() => {
+              if (stripTurn.id !== null) void speech.toggle(stripTurn.id, 'strip');
+            }}
+          />
+        )}
       </View>
+      {speech?.failed && (
+        <ThemedText style={styles.speechFailed}>{t('speech.failed')}</ThemedText>
+      )}
 
       <ScrollView
         ref={scrollRef}
@@ -140,12 +187,67 @@ export function DiscussionPanel({ discussion, onClose }: Props) {
                 {turn.incomplete && (
                   <ThemedText style={styles.incomplete}>{t('qa.incomplete')}</ThemedText>
                 )}
+                {/* The newest answer is read from the strip; each older one from here. */}
+                {speech && !isLast && listenable(turn) && (
+                  <TurnSpeechButton
+                    phase={phaseOf(turn.id)}
+                    disabled={speechLocked}
+                    onPress={() => {
+                      if (turn.id !== null) void speech.toggle(turn.id, 'turn');
+                    }}
+                  />
+                )}
               </View>
             </Fragment>
           );
         })}
       </ScrollView>
     </View>
+  );
+}
+
+interface SpeechButtonProps {
+  phase: SpeechPhase;
+  disabled: boolean;
+  onPress: () => void;
+}
+
+/** "Listen" on the right of the strip; "Stop" while the answer plays. A tap while it loads
+ * stops it too. */
+function ListenButton({ phase, disabled, onPress }: SpeechButtonProps) {
+  const { t } = useTranslation();
+  const label = phase === 'playing' ? t('speech.stop') : t('speech.listen');
+  return (
+    <Pressable
+      style={[styles.listenButton, disabled && styles.disabled]}
+      onPress={onPress}
+      disabled={disabled}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled, busy: phase === 'loading' }}
+    >
+      <SpeechIcon phase={phase} size={18} color={Colors.cyan} />
+      <ThemedText style={styles.listenText}>{label}</ThemedText>
+    </Pressable>
+  );
+}
+
+/** The small speaker icon at the end of an older answer. */
+function TurnSpeechButton({ phase, disabled, onPress }: SpeechButtonProps) {
+  const { t } = useTranslation();
+  return (
+    <Pressable
+      style={[styles.turnSpeechButton, disabled && styles.disabled]}
+      onPress={onPress}
+      disabled={disabled}
+      hitSlop={12}
+      accessibilityRole="button"
+      accessibilityLabel={phase === 'playing' ? t('speech.stop') : t('speech.listen')}
+      accessibilityState={{ disabled, busy: phase === 'loading' }}
+    >
+      <SpeechIcon phase={phase} size={16} color={Colors.textMuted} />
+    </Pressable>
   );
 }
 
@@ -200,5 +302,32 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: Colors.textMuted,
+  },
+  listenButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingLeft: Spacing.md,
+  },
+  listenText: {
+    fontSize: 15,
+    color: Colors.cyan,
+  },
+  speechIcon: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  turnSpeechButton: {
+    alignSelf: 'flex-end',
+  },
+  disabled: {
+    opacity: 0.4,
+  },
+  speechFailed: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textMuted,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
   },
 });

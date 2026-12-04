@@ -51,6 +51,11 @@
   "discussion": {
     "backToTranscript": "Transcript"
   },
+  "speech": {
+    "listen": "Listen",
+    "stop": "Stop",
+    "failed": "Couldn't play the answer. Try again."
+  },
   "wordModal": {
     "translation": "Translation",
     "meaning": "Meaning",

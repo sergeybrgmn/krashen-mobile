@@ -51,6 +51,11 @@
   "discussion": {
     "backToTranscript": "Transcripción"
   },
+  "speech": {
+    "listen": "Escuchar",
+    "stop": "Parar",
+    "failed": "No se pudo reproducir la respuesta. Inténtalo de nuevo."
+  },
   "wordModal": {
     "translation": "Traducción",
     "meaning": "Significado",

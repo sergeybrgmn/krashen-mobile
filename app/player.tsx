@@ -45,6 +45,7 @@ import { WordPeek } from '@/components/word-peek';
 import { getDeviceLanguageCode } from '@/constants/device-locale';
 import { getLanguageName } from '@/constants/languages';
 import { Colors, Radii, Spacing } from '@/constants/theme';
+import { useAnswerSpeech } from '@/hooks/use-answer-speech';
 import { useAudioPlayer } from '@/hooks/use-audio-player';
 import { useAudioRecorder } from '@/hooks/use-audio-recorder';
 import { useEpisodeData } from '@/hooks/use-episode-data';
@@ -142,6 +143,12 @@ export default function PlayerScreen() {
   const { me, refetch: refetchMe } = useMe();
   const { saveExplanationLanguage } = useExplanationLanguage();
   const presentPaywall = usePaywall();
+  // Reads the discussion's answers aloud. Only while a panel is open: everything that closes
+  // or replaces the panel stops it, and so does Ask.
+  const speech = useAnswerSpeech(episodeId ?? null);
+  const { stop: stopSpeech } = speech;
+  // The server can switch speech off; until /api/me says it is on, there is no Listen anywhere.
+  const speechEnabled = me?.speech_enabled === true;
   const {
     savedByKey,
     save: saveWordToVocab,
@@ -506,6 +513,9 @@ export default function PlayerScreen() {
       await refetchMe();
     }
 
+    // The recorder switches the audio session to recording; speech must be released by then,
+    // and must not be in the question.
+    stopSpeech();
     await player.pause();
     try {
       await recorder.start();
@@ -515,7 +525,7 @@ export default function PlayerScreen() {
         isAuth: false,
       });
     }
-  }, [isSignedIn, episodeId, router, buildReturnTo, me, player, recorder, presentPaywall, refetchMe, t]);
+  }, [isSignedIn, episodeId, router, buildReturnTo, me, player, recorder, presentPaywall, refetchMe, t, stopSpeech]);
 
   const handleAskCancel = useCallback(() => {
     recorder.cancel();
@@ -548,6 +558,7 @@ export default function PlayerScreen() {
       liveStreamRef.current = null;
       stopReveal();
       setPeek(null);
+      stopSpeech();
       if (!discussion) return;
       posthog?.capture('discussion_closed', {
         episode_id: episodeId,
@@ -556,7 +567,7 @@ export default function PlayerScreen() {
       });
       setDiscussion(null);
     },
-    [discussion, episodeId, stopReveal],
+    [discussion, episodeId, stopReveal, stopSpeech],
   );
 
   // The episode starting to play, from the Play button, the lock screen or headphones.
@@ -580,11 +591,18 @@ export default function PlayerScreen() {
     return () => subscription.remove();
   }, [discussionOpen, closeDiscussion]);
 
+  // Speech switched off by a later /api/me while an answer plays: its controls are gone, so
+  // nothing may be left playing behind them.
+  useEffect(() => {
+    if (!speechEnabled) stopSpeech();
+  }, [speechEnabled, stopSpeech]);
+
   // A discussion from History, in the panel, where Ask continues it. The episode pauses
   // first. A stream still running goes on, and is saved and counted, but no longer
   // touches the screen.
   const handleOpenDiscussion = useCallback(
     async (conversation: Conversation) => {
+      stopSpeech();
       await player.pause();
       liveStreamRef.current = null;
       stopReveal();
@@ -598,6 +616,7 @@ export default function PlayerScreen() {
           answer: q.answer ?? '',
           streaming: false,
           incomplete: false,
+          fresh: false,
         })),
       });
       setDiscussionSeq((n) => n + 1);
@@ -607,7 +626,7 @@ export default function PlayerScreen() {
         turns: conversation.questions.length,
       });
     },
-    [player, stopReveal, episodeId],
+    [player, stopReveal, episodeId, stopSpeech],
   );
 
   const submitRecording = useCallback(async (uri: string) => {
@@ -675,6 +694,7 @@ export default function PlayerScreen() {
                     answer: '',
                     streaming: true,
                     incomplete: false,
+                    fresh: true,
                   }),
                 );
               }
@@ -708,6 +728,7 @@ export default function PlayerScreen() {
             answer: result.answer,
             streaming: false,
             incomplete: false,
+            fresh: true,
           };
           // Without a `question` event first (the contract rules that out) the turn
           // isn't there yet.
@@ -951,6 +972,8 @@ export default function PlayerScreen() {
               key={discussionSeq}
               discussion={discussion}
               onClose={() => closeDiscussion('button')}
+              speech={speechEnabled ? speech : null}
+              speechLocked={recorder.isRecording}
             />
           ) : (
             <TranscriptPanel
