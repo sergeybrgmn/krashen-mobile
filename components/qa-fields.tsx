@@ -1,8 +1,5 @@
-import { useTranslation } from 'react-i18next';
-import { StyleSheet, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
 
-import { ThemedText } from '@/components/themed-text';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 
 /** The model answers in Markdown — nothing in `build_response_prompt` asks it
@@ -114,23 +111,6 @@ export function AnswerText({ text }: { text: string }) {
   return <Markdown style={answerMarkdownStyles}>{text}</Markdown>;
 }
 
-/** Labeled question + answer text, for the history detail view. */
-export function QAFields({ question, answer }: { question: string; answer: string | null }) {
-  const { t } = useTranslation();
-  return (
-    <View style={styles.container}>
-      <View>
-        <ThemedText style={styles.label}>{t('qa.question')}</ThemedText>
-        <ThemedText style={styles.question}>{question}</ThemedText>
-      </View>
-      <View>
-        <ThemedText style={styles.label}>{t('qa.answer')}</ThemedText>
-        <AnswerText text={answer ?? t('qa.noAnswer')} />
-      </View>
-    </View>
-  );
-}
-
 /** How much of an answer that is still arriving to show: up to the last whitespace,
  * so no word appears half-written, with any `**`, `*` or `` ` `` left open closed for
  * now, so raw markup never flashes. Showing whole sentences or lines instead would be
@@ -164,22 +144,3 @@ export function visibleAnswer(text: string): string {
   if (doubles % 2 === 1) closing += '**';
   return shown + closing;
 }
-
-const styles = StyleSheet.create({
-  container: {
-    gap: Spacing.lg,
-  },
-  label: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: 2,
-  },
-  question: {
-    fontSize: 15,
-    lineHeight: 22,
-    color: Colors.cyan,
-    fontStyle: 'italic',
-  },
-});

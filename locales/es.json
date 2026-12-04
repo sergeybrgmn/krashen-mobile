@@ -41,14 +41,11 @@
     "timeUp": "Tiempo agotado — ¿enviar o repetir?"
   },
   "qa": {
-    "question": "Pregunta",
-    "answer": "Respuesta",
-    "noAnswer": "Respuesta no disponible.",
     "historyButton": "Preguntas",
-    "historyTitle": "Preguntas y respuestas",
-    "historyEmpty": "Aún no has hecho preguntas en este episodio.",
+    "historyTitle": "Conversaciones",
+    "historyEmpty": "Todavía no has preguntado nada en este episodio.",
+    "turnCount": "{{count}} preguntas",
     "historyError": "No se pudieron cargar tus preguntas.",
-    "askedAt": "Preguntado el {{date}}",
     "incomplete": "La respuesta se cortó a medias. No se ha contado: vuelve a preguntar."
   },
   "discussion": {

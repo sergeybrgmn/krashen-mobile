@@ -14,7 +14,7 @@ function keyFor(segmentIndex: number, startChar: number): string {
  * Fetches on mount and whenever the episode or language changes (limit 200
  * covers any realistic per-episode count — no pagination here). Keeps stale
  * data while a refetch is in flight to avoid a flash, mirroring
- * `use-episode-questions.ts`.
+ * `use-episode-conversations.ts`.
  *
  * `save`/`remove` update local state only on success and rethrow on failure so
  * the caller can react to `pro_required` (see the player's toggle handler).

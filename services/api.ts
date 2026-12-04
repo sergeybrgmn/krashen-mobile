@@ -182,13 +182,6 @@ export function fetchEpisodeData(
   );
 }
 
-export function fetchEpisodeQuestions(
-  token: string,
-  episodeId: string,
-): Promise<EpisodeQuestion[]> {
-  return fetchJSON(`/api/episode/${episodeId}/questions`, { headers: authHeaders(token) });
-}
-
 /** The caller's discussions in an episode, the most recently continued first. */
 export function fetchEpisodeConversations(
   token: string,

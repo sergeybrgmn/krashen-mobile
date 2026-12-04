@@ -41,14 +41,11 @@
     "timeUp": "Time's up — send or redo?"
   },
   "qa": {
-    "question": "Question",
-    "answer": "Answer",
-    "noAnswer": "No answer available.",
     "historyButton": "Questions",
-    "historyTitle": "Questions & answers",
-    "historyEmpty": "You haven't asked any questions in this episode yet.",
+    "historyTitle": "Discussions",
+    "historyEmpty": "You haven't asked anything in this episode yet.",
+    "turnCount": "{{count}} questions",
     "historyError": "Couldn't load your questions.",
-    "askedAt": "Asked on {{date}}",
     "incomplete": "The answer stopped partway. It wasn't counted, so ask again."
   },
   "discussion": {

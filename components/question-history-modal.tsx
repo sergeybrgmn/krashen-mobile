@@ -1,104 +1,89 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 
-import { QAFields } from '@/components/qa-fields';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Radii, Spacing } from '@/constants/theme';
-import { useEpisodeQuestions } from '@/hooks/use-episode-questions';
-import { EpisodeQuestion } from '@/services/api';
+import { useEpisodeConversations } from '@/hooks/use-episode-conversations';
+import { Conversation } from '@/services/api';
 
 interface Props {
   visible: boolean;
   episodeId: string | null;
   onClose: () => void;
+  /** A discussion was tapped: the player opens it in place of the transcript. */
+  onOpenDiscussion: (conversation: Conversation) => void;
 }
 
-/** Ledger of all questions the user asked in this episode. Tapping an entry
- * shows the full question and answer; back returns to the list, ✕ (or tapping
- * outside) returns to the player. */
-export function QuestionHistoryModal({ visible, episodeId, onClose }: Props) {
+/** The user's discussions in this episode, the most recently continued first. Tapping
+ * one opens it on the player, where Ask continues it; ✕ (or tapping outside) returns to
+ * the player. */
+export function QuestionHistoryModal({ visible, episodeId, onClose, onOpenDiscussion }: Props) {
   const { t, i18n } = useTranslation();
-  const { questions, loading, error } = useEpisodeQuestions(episodeId, visible);
-  const [selected, setSelected] = useState<EpisodeQuestion | null>(null);
+  const { conversations, loading, error } = useEpisodeConversations(episodeId, visible);
 
   const formatDate = (iso: string) =>
     new Date(iso).toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' });
-
-  const handleClose = useCallback(() => {
-    setSelected(null);
-    onClose();
-  }, [onClose]);
-
-  // Android back: step back to the list first, then out of the modal.
-  const handleRequestClose = useCallback(() => {
-    if (selected) {
-      setSelected(null);
-    } else {
-      handleClose();
-    }
-  }, [selected, handleClose]);
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={handleRequestClose}
+      onRequestClose={onClose}
     >
       {/* Backdrop is a sibling behind the card (not a wrapping Pressable):
-          a pressable ancestor steals drag gestures from the ScrollView/FlatList. */}
+          a pressable ancestor steals drag gestures from the FlatList. */}
       <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={styles.card}>
           <View style={styles.header}>
-            {selected ? (
-              <Pressable style={styles.backButton} onPress={() => setSelected(null)} hitSlop={12}>
-                <Ionicons name="chevron-back" size={18} color={Colors.cyan} />
-                <ThemedText style={styles.backText}>{t('common.back')}</ThemedText>
-              </Pressable>
-            ) : (
-              <ThemedText style={styles.title}>{t('qa.historyTitle')}</ThemedText>
-            )}
-            <Pressable onPress={handleClose} hitSlop={12}>
+            <ThemedText style={styles.title}>{t('qa.historyTitle')}</ThemedText>
+            <Pressable onPress={onClose} hitSlop={12}>
               <ThemedText style={styles.close}>✕</ThemedText>
             </Pressable>
           </View>
 
-          {selected ? (
-            <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-              <ThemedText style={styles.askedAt}>
-                {t('qa.askedAt', { date: formatDate(selected.created_at) })}
-              </ThemedText>
-              <QAFields question={selected.question} answer={selected.answer} />
-            </ScrollView>
-          ) : loading ? (
+          {loading ? (
             <ActivityIndicator color={Colors.cyan} style={styles.placeholder} />
           ) : error ? (
             <ThemedText style={styles.placeholderText}>{t('qa.historyError')}</ThemedText>
-          ) : questions.length === 0 ? (
+          ) : conversations.length === 0 ? (
             <ThemedText style={styles.placeholderText}>{t('qa.historyEmpty')}</ThemedText>
           ) : (
             <FlatList
               style={styles.body}
-              data={questions}
+              data={conversations}
               keyExtractor={(item) => item.id}
               showsVerticalScrollIndicator={false}
               renderItem={({ item }) => (
-                <Pressable style={styles.row} onPress={() => setSelected(item)}>
-                  <ThemedText style={styles.rowDate}>{formatDate(item.created_at)}</ThemedText>
-                  <ThemedText style={styles.rowQuestion} numberOfLines={2}>
-                    {item.question}
+                <Pressable
+                  style={styles.row}
+                  onPress={() => {
+                    onOpenDiscussion(item);
+                    onClose();
+                  }}
+                >
+                  <ThemedText style={styles.rowDate}>
+                    {formatDate(item.last_question_at)}
                   </ThemedText>
+                  <View style={styles.rowText}>
+                    <ThemedText style={styles.rowQuestion} numberOfLines={2}>
+                      {item.questions[0]?.question ?? ''}
+                    </ThemedText>
+                    {item.questions.length > 1 && (
+                      <ThemedText style={styles.rowCount}>
+                        {t('qa.turnCount', { count: item.questions.length })}
+                      </ThemedText>
+                    )}
+                  </View>
                   <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
                 </Pressable>
               )}
@@ -134,30 +119,15 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: Colors.textPrimary,
   },
-  backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-  },
-  backText: {
-    fontSize: 15,
-    color: Colors.cyan,
-  },
   close: {
     fontSize: 20,
     color: Colors.textMuted,
   },
   body: {
-    // flexShrink lets the ScrollView/FlatList shrink to the card's maxHeight
-    // instead of being laid out at full content height (which clips without
-    // ever becoming scrollable).
+    // flexShrink lets the FlatList shrink to the card's maxHeight instead of being laid
+    // out at full content height (which clips without ever becoming scrollable).
     flexGrow: 0,
     flexShrink: 1,
-  },
-  askedAt: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    marginBottom: Spacing.md,
   },
   placeholder: {
     marginVertical: Spacing.xl,
@@ -180,10 +150,18 @@ const styles = StyleSheet.create({
     color: Colors.cyan,
     minWidth: 48,
   },
-  rowQuestion: {
+  rowText: {
     flex: 1,
+    gap: 2,
+  },
+  rowQuestion: {
     fontSize: 14,
     lineHeight: 20,
     color: Colors.textPrimary,
+  },
+  rowCount: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textMuted,
   },
 });

@@ -56,6 +56,7 @@ import { useSavedWords } from '@/hooks/use-saved-words';
 import { useWakeLock } from '@/hooks/use-wake-lock';
 import {
   ApiError,
+  Conversation,
   Episode,
   Podcast,
   WordExplanation,
@@ -151,12 +152,15 @@ export default function PlayerScreen() {
   // The discussion on screen in the transcript's place; null shows the transcript. Ask
   // while one is open is a follow-up to it.
   const [discussion, setDiscussion] = useState<OpenDiscussion | null>(null);
+  // Bumped each time a discussion is opened from History: the panel starts afresh, at
+  // that discussion's last turn, even when it replaces one already open.
+  const [discussionSeq, setDiscussionSeq] = useState(0);
   // From send until the answer's `done` or `error`, even behind a closed panel: the
   // "Thinking" pill keeps Ask disabled until then, so only one turn is ever in flight.
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Each question gets a new id. Only the stream whose id is in liveStreamRef may touch
-  // the discussion; closing the panel, playing the episode or leaving the screen clears
-  // it.
+  // the discussion; closing the panel, opening another discussion, playing the episode
+  // or leaving the screen clears it.
   const streamSeqRef = useRef(0);
   const liveStreamRef = useRef<number | null>(null);
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -556,7 +560,8 @@ export default function PlayerScreen() {
   );
 
   // The episode starting to play, from the Play button, the lock screen or headphones.
-  // Only the change to playing counts.
+  // Only the change to playing counts: a discussion opened from History renders a moment
+  // before the pause it asked for is reported, and must not close at once.
   const wasPlayingRef = useRef(player.isPlaying);
   useEffect(() => {
     const started = player.isPlaying && !wasPlayingRef.current;
@@ -574,6 +579,36 @@ export default function PlayerScreen() {
     });
     return () => subscription.remove();
   }, [discussionOpen, closeDiscussion]);
+
+  // A discussion from History, in the panel, where Ask continues it. The episode pauses
+  // first. A stream still running goes on, and is saved and counted, but no longer
+  // touches the screen.
+  const handleOpenDiscussion = useCallback(
+    async (conversation: Conversation) => {
+      await player.pause();
+      liveStreamRef.current = null;
+      stopReveal();
+      setPeek(null);
+      setDiscussion({
+        conversationId: conversation.id,
+        turns: conversation.questions.map((q) => ({
+          key: q.id,
+          id: q.id,
+          question: q.question,
+          answer: q.answer ?? '',
+          streaming: false,
+          incomplete: false,
+        })),
+      });
+      setDiscussionSeq((n) => n + 1);
+      posthog?.capture('discussion_opened', {
+        episode_id: episodeId,
+        source: 'history',
+        turns: conversation.questions.length,
+      });
+    },
+    [player, stopReveal, episodeId],
+  );
 
   const submitRecording = useCallback(async (uri: string) => {
     if (!episodeId) return;
@@ -913,6 +948,7 @@ export default function PlayerScreen() {
         <View ref={transcriptRef} collapsable={false} style={styles.transcript}>
           {discussion ? (
             <DiscussionPanel
+              key={discussionSeq}
               discussion={discussion}
               onClose={() => closeDiscussion('button')}
             />
@@ -953,11 +989,12 @@ export default function PlayerScreen() {
         )}
       </View>
 
-      {/* Q&A history for this episode */}
+      {/* The discussions in this episode; one tapped opens in the panel */}
       <QuestionHistoryModal
         visible={historyVisible}
         episodeId={episodeId ?? null}
         onClose={() => setHistoryVisible(false)}
+        onOpenDiscussion={handleOpenDiscussion}
       />
 
       {/* Word Explanation Modal */}
