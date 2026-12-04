@@ -14,6 +14,8 @@ export interface AskParams {
   responseLanguage: string;
   /** The recorded question, a local file URI. */
   audioUri: string;
+  /** The discussion this question continues. Absent: the question starts a new one. */
+  conversationId?: string;
 }
 
 export interface AskStreamCallbacks {
@@ -26,6 +28,10 @@ export interface AskStreamCallbacks {
 export interface AskStreamResult {
   question: string;
   answer: string;
+  /** The saved turn's id; null when nothing was saved (the canned answers). */
+  questionId: string | null;
+  /** The discussion the turn was saved in; null when nothing was saved. */
+  conversationId: string | null;
 }
 
 /** What {@link streamQuestion} rejects with. An `http` failure has the shape the old
@@ -40,7 +46,7 @@ export type AskStreamError = Error & {
   kind: 'http' | 'server' | 'network' | 'timeout';
   /** The `error` event's code (`answer_failed`, `upstream_timeout`, …), for `server`. */
   code?: string;
-  /** Whether the `question` event had arrived, i.e. whether the answer modal is open. */
+  /** Whether the `question` event had arrived, i.e. whether the turn is on screen. */
   questionReceived: boolean;
 };
 
@@ -108,9 +114,10 @@ function streamError(
   return err;
 }
 
-/** Asks a recorded question through `POST /api/ask/stream`. Calls `onQuestion` once the
- * question is transcribed and `onDelta` for each piece of the answer, then resolves with
- * the final answer on `done`. Rejects with an {@link AskStreamError}.
+/** Asks a recorded question through `POST /api/ask/stream`, as a follow-up when
+ * `conversationId` is set. Calls `onQuestion` once the question is transcribed and
+ * `onDelta` for each piece of the answer, then resolves on `done` with the final answer
+ * and the saved turn's ids. Rejects with an {@link AskStreamError}.
  *
  * XMLHttpRequest, not fetch: RN's fetch hands over the body only once it has all of it.
  * XHR with an `onprogress` handler and the default `responseType` gets it in pieces on
@@ -159,6 +166,9 @@ export function streamQuestion(
           resolve({
             question: question ?? '',
             answer: typeof fields.answer === 'string' ? fields.answer : deltas,
+            questionId: typeof fields.question_id === 'string' ? fields.question_id : null,
+            conversationId:
+              typeof fields.conversation_id === 'string' ? fields.conversation_id : null,
           });
           return;
         case 'error':
@@ -220,6 +230,7 @@ export function streamQuestion(
     formData.append('episode_id', params.episodeId);
     formData.append('timestamp', String(params.timestamp));
     formData.append('response_language', params.responseLanguage);
+    if (params.conversationId) formData.append('conversation_id', params.conversationId);
     formData.append('question_audio', {
       uri: params.audioUri,
       type: 'audio/mp4',

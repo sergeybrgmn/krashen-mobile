@@ -95,8 +95,19 @@ export interface EpisodeQuestion {
   /** Playback position (seconds) when the question was asked */
   moment: number;
   question: string;
+  /** Always a string in a {@link Conversation}; nullable for the older `/questions` list. */
   answer: string | null;
   created_at: string;
+}
+
+/** A discussion in an episode: a first question and its follow-ups. */
+export interface Conversation {
+  id: string;
+  created_at: string;
+  /** `created_at` of the last turn. */
+  last_question_at: string;
+  /** The turns, oldest first. Never empty. */
+  questions: EpisodeQuestion[];
 }
 
 /** Where the user stopped in an episode, as the backend stores it. */
@@ -122,6 +133,9 @@ export interface Me {
   subscription_status: string | null;
   subscription_expires_at: string | null;
   created_at: string;
+  /** Whether the server reads answers aloud at all; absent on older servers. Says nothing
+   * about the caller's plan (`is_subscribed` does). */
+  speech_enabled?: boolean;
 }
 
 export type ApiError = Error & {
@@ -173,6 +187,14 @@ export function fetchEpisodeQuestions(
   episodeId: string,
 ): Promise<EpisodeQuestion[]> {
   return fetchJSON(`/api/episode/${episodeId}/questions`, { headers: authHeaders(token) });
+}
+
+/** The caller's discussions in an episode, the most recently continued first. */
+export function fetchEpisodeConversations(
+  token: string,
+  episodeId: string,
+): Promise<Conversation[]> {
+  return fetchJSON(`/api/episode/${episodeId}/conversations`, { headers: authHeaders(token) });
 }
 
 // --- Demo (unauthenticated) fetchers ---------------------------------------
