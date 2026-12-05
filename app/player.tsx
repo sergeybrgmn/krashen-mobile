@@ -46,12 +46,12 @@ import { getDeviceLanguageCode } from '@/constants/device-locale';
 import { getLanguageName } from '@/constants/languages';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useAnswerSpeech } from '@/hooks/use-answer-speech';
-import { useAudioPlayer } from '@/hooks/use-audio-player';
 import { useAudioRecorder } from '@/hooks/use-audio-recorder';
 import { useEpisodeData } from '@/hooks/use-episode-data';
 import { useExplanationLanguage } from '@/hooks/use-explanation-language';
 import { useMe } from '@/hooks/use-me';
 import { usePaywall } from '@/hooks/use-paywall';
+import { usePinnedAudioPlayer } from '@/hooks/use-pinned-audio-player';
 import { usePlaybackProgress } from '@/hooks/use-playback-progress';
 import { useSavedWords } from '@/hooks/use-saved-words';
 import { useWakeLock } from '@/hooks/use-wake-lock';
@@ -73,6 +73,7 @@ import {
   streamQuestion,
 } from '@/services/ask-stream';
 import { SavedProgress, loadProgress, resumePosition } from '@/services/playback-progress';
+import { toListenerTime, toTranscriptTime } from '@/services/transcript-time';
 
 const MAX_RECORDING_MS = 20_000;
 // A streaming answer reaches the screen in batches at most this often.
@@ -117,7 +118,12 @@ export default function PlayerScreen() {
   );
   const [explanationPickerVisible, setExplanationPickerVisible] = useState(false);
 
-  const player = useAudioPlayer();
+  const player = usePinnedAudioPlayer(episodeId ?? null);
+  // Where the player is in the transcript. On shows that stitch ads into each download the
+  // listener's copy can be shifted against the one we transcribed; with no steps (unknown, or
+  // none) this is the player position. Everything that meets the transcript uses it; the
+  // scrubber, skips, the lock screen and the time shown stay in the listener's own time.
+  const transcriptTime = toTranscriptTime(player.position, player.steps);
   const {
     segments,
     explanations,
@@ -197,7 +203,7 @@ export default function PlayerScreen() {
   usePlaybackProgress({
     episodeId: episodeId ?? null,
     position: player.position,
-    transcriptPosition: player.position,
+    transcriptPosition: transcriptTime,
     duration: player.duration,
     isPlaying: player.isPlaying,
     ready: player.ready,
@@ -264,6 +270,7 @@ export default function PlayerScreen() {
       }
       if (ep?.audio_url) {
         const startAt = resumePosition(saved);
+        // Pins one copy of the audio first; `episode.audio_url` stays the episode's own URL.
         player.load(
           ep.audio_url,
           {
@@ -272,6 +279,7 @@ export default function PlayerScreen() {
             artworkUrl: pod?.cover_url,
           },
           startAt,
+          saved?.transcriptPosition ?? null,
         );
         posthog?.capture('episode_started', {
           episode_id: episodeId,
@@ -384,6 +392,11 @@ export default function PlayerScreen() {
   );
 
   const handleWordRelease = useCallback(() => setPeek(null), []);
+
+  // The copy's steps arrive after playback starts and can move the transcript to another
+  // line at once. A held word may leave the screen without its release ever arriving, so
+  // its bubble goes too.
+  useEffect(() => setPeek(null), [player.steps]);
 
   const handleCloseWord = useCallback(() => {
     setSelectedWord(null);
@@ -675,7 +688,7 @@ export default function PlayerScreen() {
           {
             token,
             episodeId,
-            timestamp: player.position,
+            timestamp: transcriptTime,
             responseLanguage,
             audioUri: uri,
             ...(conversationId ? { conversationId } : {}),
@@ -814,7 +827,7 @@ export default function PlayerScreen() {
     episodeId,
     discussion,
     getToken,
-    player.position,
+    transcriptTime,
     responseLanguage,
     presentPaywall,
     refetchMe,
@@ -844,10 +857,10 @@ export default function PlayerScreen() {
   // Back one phrase rather than a fixed number of seconds; without a transcript to step
   // through (none loaded, or before the first segment) it falls back to 15 seconds.
   const handleBack = useCallback(() => {
-    const target = segmentRewindTarget(segments, player.position);
+    const target = segmentRewindTarget(segments, transcriptTime);
     if (target === null) void player.skip(-15);
-    else void player.seek(target);
-  }, [segments, player]);
+    else void player.seek(toListenerTime(target, player.steps));
+  }, [segments, transcriptTime, player]);
 
   const handleShowHistory = useCallback(() => {
     setHistoryVisible(true);
@@ -985,7 +998,7 @@ export default function PlayerScreen() {
             <TranscriptPanel
               segments={segments}
               explanations={explanations}
-              currentTime={player.position}
+              currentTime={transcriptTime}
               transcriptWindow={transcriptWindow}
               loading={dataLoading}
               onWordPress={handleWordPress}

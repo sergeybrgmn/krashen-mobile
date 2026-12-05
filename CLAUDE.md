@@ -62,6 +62,9 @@ Base URL configurable via `EXPO_PUBLIC_API_BASE_URL` (default: `https://pregunta
 | POST | `/api/ask` | Bearer JWT (Clerk) — no longer used by the app; kept for installed builds |
 | POST | `/api/ask/stream` | Bearer JWT (Clerk) — the answer as server-sent events, see `code_tasks/streaming_answers.md`; with `conversation_id` the question is a follow-up |
 | GET | `/api/questions/{id}/speech` | Bearer JWT (Clerk), Pro only — an answer read aloud (MP3), played by `hooks/use-answer-speech.ts` with the header on the player's own requests; shown only when `/api/me` says `speech_enabled: true`. See `code_tasks/discussions_and_listen.md` |
+| POST | `/api/episode/{id}/audio-sync` | Bearer JWT (Clerk) — how the copy of the audio the player pinned lines up with the transcript (shift steps); any error or non-`aligned` status means no shift. See `code_tasks/transcript_sync.md`, `services/audio-sync.ts` |
+| POST | `/api/demo/episode/{id}/audio-sync` | No — the same for guests, demo episodes only |
+| GET/PUT | `/api/episode/{id}/progress` | Bearer JWT (Clerk) — playback progress; `transcript_position` (additive) is the position in transcript time |
 
 ### Auth
 
