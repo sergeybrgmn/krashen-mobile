@@ -117,6 +117,10 @@ export interface PlaybackProgress {
   position: number;
   /** Seconds, as the player measured it; null if it wasn't known at save time. */
   duration: number | null;
+  /** Where that is in the transcript (seconds), which can differ from `position` on shows
+   * that stitch ads into each download. Null when the app that saved it didn't send one;
+   * absent from servers older than the field. */
+  transcript_position?: number | null;
   /** Server clock (ISO 8601). */
   updated_at: string;
 }
@@ -333,12 +337,14 @@ export function fetchEpisodeProgress(
   return fetchJSON(`/api/episode/${episodeId}/progress`, { headers: authHeaders(token) });
 }
 
-/** Record where the user is in an episode. Last write wins server-side. */
+/** Record where the user is in an episode. Last write wins server-side. Servers older than
+ * `transcript_position` ignore it. */
 export function saveEpisodeProgress(
   token: string,
   episodeId: string,
   position: number,
   duration: number | null,
+  transcriptPosition: number | null,
 ): Promise<PlaybackProgress> {
   return fetchJSON(`/api/episode/${episodeId}/progress`, {
     method: 'PUT',
@@ -346,7 +352,7 @@ export function saveEpisodeProgress(
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ position, duration }),
+    body: JSON.stringify({ position, duration, transcript_position: transcriptPosition }),
   });
 }
 

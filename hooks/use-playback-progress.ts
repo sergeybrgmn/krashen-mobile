@@ -16,6 +16,9 @@ const SETTLE_MS = 1_500;
 interface Options {
   episodeId: string | null;
   position: number;
+  /** `position` in transcript time (services/transcript-time.ts); equal to it until the
+   * shift for this copy is known, or when there is none. */
+  transcriptPosition: number;
   duration: number;
   isPlaying: boolean;
   /** False until the player sits at its resume point; earlier, `position` is the
@@ -33,6 +36,7 @@ interface Options {
 export function usePlaybackProgress({
   episodeId,
   position,
+  transcriptPosition,
   duration,
   isPlaying,
   ready,
@@ -41,8 +45,8 @@ export function usePlaybackProgress({
   const getToken = useAuthToken();
 
   // Timers and cleanups read the latest values, not the ones they closed over.
-  const latest = useRef({ episodeId, position, duration, ready, engaged });
-  latest.current = { episodeId, position, duration, ready, engaged };
+  const latest = useRef({ episodeId, position, transcriptPosition, duration, ready, engaged });
+  latest.current = { episodeId, position, transcriptPosition, duration, ready, engaged };
 
   const savedLocally = useRef<number | null>(null);
   const savedRemotely = useRef<number | null>(null);
@@ -54,10 +58,18 @@ export function usePlaybackProgress({
         latest.current;
       if (!id || !isReady || !isEngaged || !Number.isFinite(pos)) return;
       const durationOrNull = dur > 0 ? dur : null;
+      const transcriptPos = Number.isFinite(latest.current.transcriptPosition)
+        ? Math.max(0, latest.current.transcriptPosition)
+        : pos;
 
       if (savedLocally.current === null || Math.abs(savedLocally.current - pos) >= 1) {
         savedLocally.current = pos;
-        void writeLocalProgress(id, { position: pos, duration: durationOrNull, updatedAt: Date.now() });
+        void writeLocalProgress(id, {
+          position: pos,
+          duration: durationOrNull,
+          transcriptPosition: transcriptPos,
+          updatedAt: Date.now(),
+        });
       }
 
       if (!push) return;
@@ -66,7 +78,7 @@ export function usePlaybackProgress({
       const token = await getToken();
       if (!token) return; // guest: device copy only
       try {
-        await saveEpisodeProgress(token, id, pos, durationOrNull);
+        await saveEpisodeProgress(token, id, pos, durationOrNull, transcriptPos);
         savedRemotely.current = pos;
       } catch {
         // Offline or server down: the device copy is newer and wins on next open.

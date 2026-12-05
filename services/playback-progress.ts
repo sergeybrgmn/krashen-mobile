@@ -16,10 +16,14 @@ import {
  */
 
 export interface SavedProgress {
-  /** Seconds into the episode. */
+  /** Seconds into the episode, in the copy of the audio that was playing. */
   position: number;
   /** Seconds, as the player measured it; null if unknown at save time. */
   duration: number | null;
+  /** Where `position` is in the transcript. On shows that stitch ads into each download the
+   * next session can get a copy with other ad lengths, so this is what resuming should
+   * aim for. Absent when saved by an older app or server. */
+  transcriptPosition?: number;
   /** Epoch ms when this position was recorded. */
   updatedAt: number;
 }
@@ -58,7 +62,14 @@ export function resumePosition(progress: SavedProgress | null): number {
 function fromServer(p: PlaybackProgress): SavedProgress {
   // The backend sends microseconds; Date.parse is only specified for milliseconds.
   const updatedAt = Date.parse(p.updated_at.replace(/(\.\d{3})\d+/, '$1'));
-  return { position: p.position, duration: p.duration, updatedAt: updatedAt || 0 };
+  return {
+    position: p.position,
+    duration: p.duration,
+    ...(typeof p.transcript_position === 'number'
+      ? { transcriptPosition: p.transcript_position }
+      : {}),
+    updatedAt: updatedAt || 0,
+  };
 }
 
 function newer(a: SavedProgress | null, b: SavedProgress | null): SavedProgress | null {
@@ -71,7 +82,13 @@ function parse(raw: string | null): SavedProgress | null {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as SavedProgress;
-    return typeof v.position === 'number' && typeof v.updatedAt === 'number' ? v : null;
+    if (typeof v.position !== 'number' || typeof v.updatedAt !== 'number') return null;
+    // Copies stored before the field existed simply lack it; a malformed one is dropped
+    // rather than the whole record.
+    if (v.transcriptPosition !== undefined && typeof v.transcriptPosition !== 'number') {
+      return { position: v.position, duration: v.duration, updatedAt: v.updatedAt };
+    }
+    return v;
   } catch {
     return null;
   }

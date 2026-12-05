@@ -197,6 +197,7 @@ export default function PlayerScreen() {
   usePlaybackProgress({
     episodeId: episodeId ?? null,
     position: player.position,
+    transcriptPosition: player.position,
     duration: player.duration,
     isPlaying: player.isPlaying,
     ready: player.ready,
