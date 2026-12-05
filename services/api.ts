@@ -121,6 +121,23 @@ export interface PlaybackProgress {
   updated_at: string;
 }
 
+/** The copy of the episode's audio the player is about to play, for `/audio-sync`. */
+export interface AudioSyncRequest {
+  /** The final URL the player uses, after redirects. At most 2,048 characters. */
+  resolved_url: string;
+  /** The copy's total size, from the `Content-Range` of a `bytes=0-0` request. */
+  byte_length: number;
+}
+
+/** How the listener's copy lines up with the transcript. See services/audio-sync.ts. */
+export interface AudioSyncResponse {
+  /** `aligned`: measured, `shifts` holds the steps. `unavailable`: nothing to measure with.
+   * `unknown`: measuring failed. Anything but `aligned` means no shift. */
+  status: string;
+  /** Sorted by `from`; `[]` unless `aligned`. Seconds. */
+  shifts: { from: number; shift: number }[];
+}
+
 export interface Me {
   id: string;
   name: string | null;
@@ -330,6 +347,39 @@ export function saveEpisodeProgress(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ position, duration }),
+  });
+}
+
+/** How the listener's copy of an episode lines up with its transcript. A 404 (no transcript,
+ * or a server without the endpoint yet) means no shift, like any other error. */
+export function postAudioSync(
+  token: string,
+  episodeId: string,
+  body: AudioSyncRequest,
+  signal?: AbortSignal,
+): Promise<AudioSyncResponse> {
+  return fetchJSON(`/api/episode/${episodeId}/audio-sync`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+/** {@link postAudioSync} for guests, on demo episodes only (anything else is a 404). */
+export function postDemoAudioSync(
+  episodeId: string,
+  body: AudioSyncRequest,
+  signal?: AbortSignal,
+): Promise<AudioSyncResponse> {
+  return fetchJSON(`/api/demo/episode/${episodeId}/audio-sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
   });
 }
 
