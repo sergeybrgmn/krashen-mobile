@@ -1,10 +1,12 @@
 import {
   type AudioMetadata,
+  type AudioStatus,
   setAudioModeAsync,
   useAudioPlayer as useExpoPlayer,
   useAudioPlayerStatus,
 } from 'expo-audio';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 
 import { MEDIA_USER_AGENT } from '@/constants/user-agent';
 
@@ -12,6 +14,32 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
 /** Matches the cadence expo-av was polled at, so the progress bar moves as before. */
 const STATUS_INTERVAL_MS = 250;
+
+/**
+ * Whether expo-audio's status says the stream broke. Its status has no error field, and the
+ * platforms show a failure differently (read from expo-audio 1.1's native code):
+ * - Android (Media3): a load error that outlasts ExoPlayer's retries, such as a 403 from an
+ *   expired URL, sends the player to STATE_IDLE, which `onPlaybackStateChanged` reports as
+ *   `playbackState: 'idle'`. A player built with a source is prepared at once, so nothing
+ *   else brings it back to idle; this holds before the first load too.
+ * - iOS (AVPlayer): a failed item makes `isLoaded` (item status `readyToPlay`) false for
+ *   good. `playbackState` is the AVPlayer's own status, which says `failed` only for
+ *   player-level errors. Before the first load `isLoaded` is false as well, so it only
+ *   counts after that. Events come from the periodic time observer, which also fires when
+ *   playback stops; an item that fails before it ever loads sends none at all.
+ */
+function reportsFailure(status: AudioStatus, loadedOnce: boolean): boolean {
+  if (Platform.OS === 'android') return status.playbackState === 'idle';
+  return loadedOnce && (status.playbackState === 'failed' || !status.isLoaded);
+}
+
+/** Paused by the listener (in the app, on the lock screen or headphones), as opposed to
+ * buffering or failing, which expo-audio also reports as not playing. */
+function reportsPause(status: AudioStatus): boolean {
+  if (status.playing) return false;
+  if (Platform.OS === 'android') return status.playbackState === 'ready';
+  return status.timeControlStatus === 'paused' && status.isLoaded;
+}
 
 /**
  * Episode playback, on expo-audio.
@@ -34,6 +62,15 @@ export function useAudioPlayer() {
   const [ready, setReady] = useState(false);
   // The listener played or seeked since the source was loaded.
   const [engaged, setEngaged] = useState(false);
+  // While a re-pin's new player loads, what to show instead of its pre-seek 0 and unknown
+  // duration: where the listener was, and the previous copy's length.
+  const [hold, setHold] = useState<{ position: number; duration: number } | null>(null);
+  // The speed the listener chose; a re-pin's new player starts at 1x and gets it back.
+  const speedRef = useRef(1);
+  // Play once the start point is applied: a re-pin carries on playing in the new source. A
+  // ref, read after the start seek, so that a pause meanwhile (Ask pauses before it
+  // records) still wins.
+  const playOnStartRef = useRef(false);
 
   // The source is a hook argument, not something we swap in later: expo-audio
   // rebuilds the underlying player whenever it changes (see `useReleasingSharedObject`
@@ -55,6 +92,9 @@ export function useAudioPlayer() {
     keepAudioSessionActive: true,
   });
   const status = useAudioPlayerStatus(player);
+  // After a source swap the status hook keeps the previous player's last status until the
+  // new player sends one; only a status from this player says anything about it.
+  const ownStatus = status.id === player.id;
 
   // `doNotMix` is what makes iOS show the lock-screen controls: a session that mixes
   // with other apps (expo-audio's default) can play in the background but never
@@ -93,7 +133,19 @@ export function useAudioPlayer() {
     startAppliedFor.current = source;
     (async () => {
       if (startAt > 0) await player.seekTo(startAt);
-      if (startAppliedFor.current === source) setReady(true);
+      if (startAppliedFor.current !== source) return;
+      // A re-pin's new player starts at 1x and paused; the listener's speed and playing
+      // carry over. After `load` neither applies.
+      if (speedRef.current !== 1) player.setPlaybackRate(speedRef.current);
+      if (playOnStartRef.current) {
+        playOnStartRef.current = false;
+        try {
+          player.play();
+        } catch {
+          // iOS throws if the audio session can't be activated; the listener can press play.
+        }
+      }
+      setReady(true);
     })();
   }, [ready, source, status.isLoaded, player, startAt]);
 
@@ -102,13 +154,35 @@ export function useAudioPlayer() {
     if (status.playing) setEngaged(true);
   }, [status.playing]);
 
+  // Whether the listener means it to be playing: set by playing, cleared by a pause, left
+  // as it was while buffering or failing. A re-pin after a failure resumes only if so.
+  const wantsPlayRef = useRef(false);
+  useEffect(() => {
+    if (!ownStatus) return;
+    if (status.playing) wantsPlayRef.current = true;
+    else if (reportsPause(status)) wantsPlayRef.current = false;
+  }, [status, ownStatus]);
+
+  const failed = !!source && ownStatus && reportsFailure(status, ready);
+
+  // The duration last reported, for `hold` while a re-pin's new player loads.
+  const lastDurationRef = useRef(0);
+  useEffect(() => {
+    if (ownStatus && status.duration > 0) lastDurationRef.current = status.duration;
+  }, [ownStatus, status.duration]);
+
   const load = useCallback(
     async (url: string, metadata?: AudioMetadata, startPosition = 0) => {
       // Swapping the url rebuilds the player, which resets the rate to 1x.
       setSpeed(1);
+      speedRef.current = 1;
       setAudioUrl(url);
       setLockScreen(metadata ?? null);
       setStartAt(startPosition);
+      playOnStartRef.current = false;
+      setHold(null);
+      lastDurationRef.current = 0;
+      wantsPlayRef.current = false;
       startAppliedFor.current = null;
       setReady(false);
       setEngaged(false);
@@ -116,16 +190,41 @@ export function useAudioPlayer() {
     [],
   );
 
+  /**
+   * Plays `url` from `startPosition` in place of the current source: a re-pin, when the copy
+   * the session pinned has expired or failed. Unlike `load`, keeps the speed, the lock-screen
+   * metadata and `engaged`; plays once loaded if `play`. `engage` counts it as the listener's
+   * seek. Returns false, changing nothing, when `url` is already the source: the player can
+   * only be rebuilt by a new source.
+   */
+  const repin = useCallback(
+    (url: string, startPosition: number, options: { play: boolean; engage?: boolean }) => {
+      if (url === audioUrl) return false;
+      setHold({ position: startPosition, duration: lastDurationRef.current });
+      setAudioUrl(url);
+      setStartAt(startPosition);
+      playOnStartRef.current = options.play;
+      wantsPlayRef.current = options.play;
+      startAppliedFor.current = null;
+      setReady(false);
+      if (options.engage) setEngaged(true);
+      return true;
+    },
+    [audioUrl],
+  );
+
   const play = useCallback(async () => {
     player.play();
   }, [player]);
 
   const pause = useCallback(async () => {
+    playOnStartRef.current = false;
     player.pause();
   }, [player]);
 
   const togglePlayPause = useCallback(async () => {
     if (status.playing) {
+      playOnStartRef.current = false;
       player.pause();
     } else {
       player.play();
@@ -149,19 +248,48 @@ export function useAudioPlayer() {
     [player, status.currentTime, status.duration],
   );
 
+  /** Moves the playhead by `delta` seconds without counting as the listener's seek: the
+   * correction once a copy's shift is known. Reads the native position, since the status
+   * can lag a seek that just finished. */
+  const correctBy = useCallback(
+    async (delta: number) => {
+      const now = player.currentTime;
+      if (!Number.isFinite(now)) return;
+      const end = player.duration > 0 ? player.duration : Infinity;
+      await player.seekTo(Math.max(0, Math.min(now + delta, end)));
+    },
+    [player],
+  );
+
+  /** {@link reportsFailure} on the native player's status right now, for when no status
+   * event came (an iOS item can fail while paused without one). */
+  const isFailedNow = useCallback(() => {
+    if (!source) return false;
+    try {
+      return reportsFailure(player.currentStatus, ready);
+    } catch {
+      return false;
+    }
+  }, [player, source, ready]);
+
+  const wantsPlay = useCallback(() => wantsPlayRef.current, []);
+
   const changeSpeed = useCallback(
     async (newSpeed: number) => {
       setSpeed(newSpeed);
+      speedRef.current = newSpeed;
       player.setPlaybackRate(newSpeed);
     },
     [player],
   );
 
+  const holding = !ready && hold !== null;
+
   return {
     isPlaying: status.playing,
     isLoaded: status.isLoaded,
-    position: status.currentTime,
-    duration: status.duration,
+    position: holding ? hold.position : status.currentTime,
+    duration: holding ? hold.duration : status.duration,
     // expo-audio reports only `isBuffering` (a boolean), with no playable-duration
     // equivalent to expo-av's `playableDurationMillis`, so the progress bar's grey
     // buffered track has no data to draw. Kept in the API so callers are unchanged.
@@ -171,15 +299,23 @@ export function useAudioPlayer() {
     ready,
     /** The listener played or seeked since load — opening an episode and leaving isn't progress. */
     engaged,
+    /** The stream broke (see {@link reportsFailure}). */
+    failed,
     speed,
     audioUrl,
     speedOptions: SPEED_OPTIONS,
     load,
+    repin,
     play,
     pause,
     togglePlayPause,
     seek,
     skip,
+    correctBy,
+    isFailedNow,
+    wantsPlay,
     changeSpeed,
   };
 }
+
+export type AudioPlayer = ReturnType<typeof useAudioPlayer>;
