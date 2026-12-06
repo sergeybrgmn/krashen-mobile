@@ -22,7 +22,8 @@ export interface SavedProgress {
   duration: number | null;
   /** Where `position` is in the transcript. On shows that stitch ads into each download the
    * next session can get a copy with other ad lengths, so this is what resuming should
-   * aim for. Absent when saved by an older app or server. */
+   * aim for. Only saved while the copy playing was measured `aligned`; absent otherwise, and
+   * when saved by an older app or server. */
   transcriptPosition?: number;
   /** Epoch ms when this position was recorded. */
   updatedAt: number;

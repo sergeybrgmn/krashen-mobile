@@ -18,6 +18,10 @@ import { type ShiftStep, toListenerTime, toTranscriptTime } from '@/services/tra
  * before the player has to open a new connection to it. */
 export const PIN_MAX_AGE_MS = 60 * 60 * 1000;
 
+/** After a renewal for age whose resolve failed (offline, say), the copy plays on and age
+ * doesn't trigger another one for this long, so that each tap doesn't wait out a resolve. */
+const AGE_REPIN_RETRY_MS = 60_000;
+
 /** A smaller correction isn't worth a seek: transcript segment starts are only good to about a
  * second. */
 const CORRECTION_MIN_S = 2;
@@ -96,16 +100,21 @@ function largestShift(steps: ShiftStep[]): number {
  * - `load` resolves the episode URL first (at most 3 s) and plays the final URL, or the
  *   episode URL if resolving failed. With a pin it then asks the server for the copy's steps
  *   without waiting; until they arrive (and whenever there are none) `steps` is `[]`.
+ *   `measured` says whether the copy playing was measured `aligned`: only then is a
+ *   transcript time worth keeping.
  * - A pin older than {@link PIN_MAX_AGE_MS} is renewed when the listener presses play, seeks,
- *   or comes back to the app while paused; a pin whose stream fails is renewed once. Never
- *   while it plays normally: an open connection keeps working.
- * - Anything that goes wrong ends on the episode URL with no steps: how the app behaved
+ *   or comes back to the app while paused; if that resolve fails the copy plays on, since it
+ *   may still work. A pin whose stream fails is renewed once. Never while it plays normally:
+ *   an open connection keeps working.
+ * - Anything that breaks playback ends on the episode URL with no steps: how the app behaved
  *   before.
  */
 export function usePinnedAudioPlayer(episodeId: string | null) {
   const inner = useAudioPlayer();
   const getToken = useAuthToken();
   const [steps, setSteps] = useState<ShiftStep[]>([]);
+  // The copy playing was measured `aligned` (`measuredRef` for the current pin, as state).
+  const [measured, setMeasured] = useState(false);
   // Bumped when a correction is due, so the effect that applies it runs.
   const [correctionSeq, setCorrectionSeq] = useState(0);
 
@@ -119,12 +128,15 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
   // Bumped by every `load`: work started for an earlier one is dropped.
   const sessionRef = useRef(0);
   const stepsRef = useRef<ShiftStep[]>([]);
-  // Whether `stepsRef` was measured (`aligned`) for the pin with this key.
+  // What the sync request said about the pin with this key: whether `stepsRef` was measured
+  // (`aligned`) for it. Null until the current pin's answer is in.
   const measuredRef = useRef<{ key: number; aligned: boolean } | null>(null);
   const anchorRef = useRef<Anchor | null>(null);
   const correctionRef = useRef<{ key: number; delta: number; seekSeq: number } | null>(null);
   // Bumped by every seek of the listener's.
   const seekSeq = useRef(0);
+  // Bumped by every pause of the listener's (in the app).
+  const pauseSeq = useRef(0);
   const pendingRef = useRef<PendingRepin | null>(null);
   const inflightRef = useRef<{ url: string; promise: Promise<ResolveOutcome> } | null>(null);
   // The pin whose source reached its start point.
@@ -134,6 +146,8 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
   const lastGoodPositionRef = useRef(0);
   // What the current source was started with, for while it hasn't reached that point.
   const intendedRef = useRef({ start: 0, play: false });
+  // Date.now() before which age doesn't trigger a renewal (see AGE_REPIN_RETRY_MS).
+  const ageRetryAtRef = useRef(0);
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -149,14 +163,31 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
     if (prev.length > 0 || next.length > 0) setSteps(next);
   }, []);
 
+  /** Records what the sync request said about the pin with `key` (null: nothing yet, for a
+   * new pin or none), and whether that makes the copy playing a measured one. */
+  const setMeasurement = useCallback((value: { key: number; aligned: boolean } | null) => {
+    measuredRef.current = value;
+    setMeasured(value?.aligned === true);
+  }, []);
+
+  /** Whether `pin` was measured `aligned`: only then do the steps say where the listener is in
+   * the transcript. Otherwise any steps are a stand-in, or there are none. */
+  const pinMeasured = useCallback(
+    (pin: Pin) => measuredRef.current?.key === pin.key && measuredRef.current.aligned,
+    [],
+  );
+
   /** Once the steps for `key` are known: if the session started before them and the listener
    * hasn't seeked since, how far off the start was. Only a measured copy moves the listener;
-   * without a measurement playback stays where it would have been before. */
+   * without a measurement playback stays where it would have been before. Before the answer
+   * for `key` is in, the anchor waits for it. */
   const checkAnchor = useCallback((key: number) => {
     const anchor = anchorRef.current;
     if (!anchor || anchor.key !== key) return;
+    const measurement = measuredRef.current;
+    if (measurement?.key !== key) return;
     anchorRef.current = null;
-    if (measuredRef.current?.key !== key || !measuredRef.current.aligned) return;
+    if (!measurement.aligned) return;
     if (anchor.seekSeq !== seekSeq.current) return;
     const delta = toListenerTime(anchor.transcriptTime, stepsRef.current) - anchor.listenerStart;
     if (Math.abs(delta) <= CORRECTION_MIN_S) return;
@@ -193,12 +224,12 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
         });
         // A late answer for an earlier pin or episode changes nothing.
         if (!aliveRef.current || pinRef.current?.key !== pin.key) return;
-        measuredRef.current = { key: pin.key, aligned: result.status === 'aligned' };
+        setMeasurement({ key: pin.key, aligned: result.status === 'aligned' });
         applySteps(result.steps);
         checkAnchor(pin.key);
       })();
     },
-    [getToken, applySteps, checkAnchor],
+    [getToken, setMeasurement, applySteps, checkAnchor],
   );
 
   /** One resolve per URL at a time: a second caller shares the one in flight rather than
@@ -242,29 +273,43 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
     return player.position;
   }, []);
 
-  /** Gives up the pin: the episode URL from `transcriptTime`, with no steps. */
+  /** Where the listener is, for starting the episode URL in their place: transcript time if
+   * the copy playing was measured, else the listener's position, as before this feature. */
+  const fallBackStart = useCallback(
+    (pin: Pin, listenerTime: number) =>
+      pinMeasured(pin) ? toTranscriptTime(listenerTime, stepsRef.current) : listenerTime,
+    [pinMeasured],
+  );
+
+  /** Gives up the pin: the episode URL from `start` (see {@link fallBackStart}), with no
+   * steps. */
   const fallBack = useCallback(
-    (transcriptTime: number, play: boolean, engage: boolean) => {
+    (start: number, play: boolean, engage: boolean) => {
       const pin = pinRef.current;
       if (!expirable(pin)) return;
       const next: Pin = { ...pin, key: ++keyRef.current, url: pin.originalUrl, resolved: null };
       pinRef.current = next;
-      measuredRef.current = null;
+      setMeasurement(null);
       anchorRef.current = null;
       correctionRef.current = null;
       applySteps([]);
       loadedKeyRef.current = null;
-      intendedRef.current = { start: transcriptTime, play };
-      latest.current.inner.repin(pin.originalUrl, transcriptTime, { play, engage });
+      intendedRef.current = { start, play };
+      latest.current.inner.repin(pin.originalUrl, start, { play, engage });
     },
-    [applySteps],
+    [setMeasurement, applySteps],
   );
 
   /**
-   * Renews the pin: resolves the episode URL again and swaps the player to the new copy,
-   * carrying the listener's place as transcript time. The old steps stand in until the new
-   * copy's arrive; then one correction follows if the listener hasn't seeked. A failed
-   * resolve falls back to the episode URL.
+   * Renews the pin: resolves the episode URL again and swaps the player to the new copy. If
+   * the old copy was measured `aligned`, the listener's place is carried as transcript time:
+   * the old steps stand in until the new copy's arrive, then one correction follows if the
+   * listener hasn't seeked. Otherwise the new copy starts at the same listener position, as
+   * the player did before this feature, with nothing to correct.
+   *
+   * A failed resolve after a failure falls back to the episode URL. One for age alone (play,
+   * seek, foreground) keeps the copy, which may well still play, and does what was asked on
+   * it; if the copy has really expired, its stream fails and the failure path takes over.
    */
   const repinNow = useCallback(
     async (trigger: RepinTrigger, request: PendingRepin) => {
@@ -280,22 +325,28 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       capturePinned(pin, outcome, trigger);
 
       const player = latest.current.inner;
+      const listenerTime = pending.at ?? carryPosition();
+      const oldMeasured = pinMeasured(pin);
       const oldSteps = stepsRef.current;
-      const transcriptTime = toTranscriptTime(pending.at ?? carryPosition(), oldSteps);
-      if (!outcome.resolved) {
-        fallBack(transcriptTime, pending.play, pending.engage);
-        return;
-      }
-      if (outcome.resolved.url === pin.url) {
-        // The same copy, still served: nothing to rebuild. A player that failed on it can't
-        // be revived by a seek, though: only a new source rebuilds it.
-        if (trigger === 'failure' || player.failed) {
-          fallBack(transcriptTime, pending.play, pending.engage);
+      if (!outcome.resolved || outcome.resolved.url === pin.url) {
+        // No new copy. A player that failed on its copy can't be revived by a seek, though:
+        // only a new source rebuilds it.
+        if (trigger === 'failure' || player.failed || player.isFailedNow()) {
+          fallBack(fallBackStart(pin, listenerTime), pending.play, pending.engage);
           return;
         }
-        pinRef.current = { ...pin, pinnedAt: Date.now() };
+        if (outcome.resolved) {
+          // The same copy, still served: nothing to rebuild.
+          pinRef.current = { ...pin, pinnedAt: Date.now() };
+        } else {
+          ageRetryAtRef.current = Date.now() + AGE_REPIN_RETRY_MS;
+        }
+        const kept = pinRef.current;
+        const pauses = pauseSeq.current;
         if (pending.at !== null) await player.seek(pending.at);
-        if (pending.play) await player.play();
+        // A pause while the seek ran stands, and a copy swapped meanwhile isn't ours to play.
+        if (!pending.play || pauses !== pauseSeq.current || pinRef.current !== kept) return;
+        await latest.current.inner.play();
         return;
       }
       const next: PinnedCopy = {
@@ -305,27 +356,44 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
         resolved: outcome.resolved,
         pinnedAt: Date.now(),
       };
-      const start = toListenerTime(transcriptTime, oldSteps);
+      const transcriptTime = oldMeasured ? toTranscriptTime(listenerTime, oldSteps) : null;
+      const start =
+        transcriptTime !== null ? toListenerTime(transcriptTime, oldSteps) : listenerTime;
       pinRef.current = next;
+      setMeasurement(null);
       loadedKeyRef.current = null;
       reactiveRef.current = { last: trigger === 'failure', playedSince: false };
       intendedRef.current = { start, play: pending.play };
-      anchorRef.current = {
-        key: next.key,
-        transcriptTime,
-        listenerStart: start,
-        seekSeq: seekSeq.current,
-      };
+      anchorRef.current =
+        transcriptTime !== null
+          ? { key: next.key, transcriptTime, listenerStart: start, seekSeq: seekSeq.current }
+          : null;
       player.repin(next.url, start, { play: pending.play, engage: pending.engage });
       startSync(next, true);
     },
-    [resolveOnce, capturePinned, carryPosition, fallBack, startSync],
+    [
+      resolveOnce,
+      capturePinned,
+      carryPosition,
+      pinMeasured,
+      fallBack,
+      fallBackStart,
+      setMeasurement,
+      startSync,
+    ],
   );
 
   const pinExpired = useCallback(() => {
     const pin = pinRef.current;
     return expirable(pin) && Date.now() - pin.pinnedAt > PIN_MAX_AGE_MS;
   }, []);
+
+  /** Age calls for a renewal now: the pin is expired, and no renewal for age failed to
+   * resolve in the last {@link AGE_REPIN_RETRY_MS}. */
+  const ageRepinDue = useCallback(
+    () => pinExpired() && Date.now() >= ageRetryAtRef.current,
+    [pinExpired],
+  );
 
   /** The pinned copy stopped working: renew it once, or give it up for the episode URL if it
    * never loaded or the renewed copy failed before it played. */
@@ -346,12 +414,12 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
         action: giveUp ? 'fallback' : 'repin',
       });
       if (giveUp) {
-        fallBack(toTranscriptTime(carryPosition(), stepsRef.current), wantsPlay, false);
+        fallBack(fallBackStart(pin, carryPosition()), wantsPlay, false);
       } else {
         void repinNow('failure', { at: null, play: wantsPlay, engage: false });
       }
     },
-    [fallBack, carryPosition, repinNow],
+    [fallBack, fallBackStart, carryPosition, repinNow],
   );
 
   const load = useCallback(
@@ -365,6 +433,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       pendingRef.current = null;
       anchorRef.current = null;
       correctionRef.current = null;
+      ageRetryAtRef.current = 0;
       const episode = latest.current.episodeId;
       const current = pinRef.current;
       // Loading the same episode again (signing in from the player does) keeps a fresh pin:
@@ -378,7 +447,10 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       if (reuse) {
         pin = current;
       } else {
-        measuredRef.current = null;
+        // The previous pin is done with: a late sync answer for it must not land on this one
+        // while the resolve runs.
+        pinRef.current = null;
+        setMeasurement(null);
         applySteps([]);
         const outcome = await resolveOnce(originalUrl);
         if (!aliveRef.current || session !== sessionRef.current) return;
@@ -396,9 +468,11 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       loadedKeyRef.current = null;
       reactiveRef.current = { last: false, playedSince: false };
       intendedRef.current = { start: startPosition, play: false };
-      // Resuming where a transcript position was saved: the copy it was saved on may differ
-      // from this one. Playback starts at the saved position as before; once this copy's
-      // steps are known it moves once, if it is more than CORRECTION_MIN_S off.
+      // Resuming where a transcript position was saved (only ever from a measured copy): the
+      // copy it was saved on may differ from this one. Playback starts at the saved position
+      // as before; once this copy's steps are known it moves once, if it is more than
+      // CORRECTION_MIN_S off. On a reload of the same pin whose answer is still out, the
+      // anchor waits for it (see checkAnchor).
       if (transcriptStart !== null && startPosition > 0 && pin.resolved) {
         anchorRef.current = {
           key: pin.key,
@@ -411,7 +485,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       if (reuse) checkAnchor(pin.key);
       else if (isPinned(pin)) startSync(pin, false);
     },
-    [pinExpired, applySteps, resolveOnce, capturePinned, checkAnchor, startSync],
+    [pinExpired, setMeasurement, applySteps, resolveOnce, capturePinned, checkAnchor, startSync],
   );
 
   // The source reached its start point: that pin's copy works.
@@ -447,15 +521,18 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
     return () => clearTimeout(timer);
   }, [inner.ready, inner.audioUrl, handleFailure]);
 
-  // Back in the app after a long pause: renew the pin before the listener needs it.
+  // Back in the app after a long pause: renew the pin before the listener needs it. Not
+  // while the listener wants it playing (it may only be buffering): a renewal here would
+  // rebuild it paused.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       const { inner: player } = latest.current;
-      if (state !== 'active' || !pinExpired() || player.isPlaying || !player.ready) return;
+      if (state !== 'active' || !ageRepinDue()) return;
+      if (player.isPlaying || player.wantsPlay() || !player.ready) return;
       void repinNow('foreground', { at: null, play: false, engage: false });
     });
     return () => subscription.remove();
-  }, [pinExpired, repinNow]);
+  }, [ageRepinDue, repinNow]);
 
   // The start correction, once the player sits at its start point.
   const { ready, correctBy } = inner;
@@ -475,7 +552,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       pending.play = true;
       return;
     }
-    if (pinExpired()) {
+    if (ageRepinDue()) {
       void repinNow('play', { at: null, play: true, engage: false });
       return;
     }
@@ -485,9 +562,10 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       return;
     }
     await player.play();
-  }, [pinExpired, repinNow, handleFailure]);
+  }, [ageRepinDue, repinNow, handleFailure]);
 
   const pause = useCallback(async () => {
+    pauseSeq.current += 1;
     if (pendingRef.current) pendingRef.current.play = false;
     await latest.current.inner.pause();
   }, []);
@@ -508,20 +586,20 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
         return;
       }
       const { inner: player } = latest.current;
-      if (pinExpired()) {
+      if (ageRepinDue()) {
         void repinNow('seek', { at: target, play: player.wantsPlay(), engage: true });
         return;
       }
       await player.seek(target);
     },
-    [pinExpired, repinNow],
+    [ageRepinDue, repinNow],
   );
 
   const skip = useCallback(
     async (delta: number) => {
       const { inner: player } = latest.current;
       const pending = pendingRef.current;
-      if (pending || pinExpired()) {
+      if (pending || ageRepinDue()) {
         const base = pending?.at ?? player.position;
         const end = player.duration > 0 ? player.duration : Infinity;
         await seek(Math.min(base + delta, end));
@@ -530,7 +608,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       seekSeq.current += 1;
       await player.skip(delta);
     },
-    [pinExpired, seek],
+    [ageRepinDue, seek],
   );
 
   return {
@@ -546,8 +624,13 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
     speedOptions: inner.speedOptions,
     changeSpeed: inner.changeSpeed,
     /** How the playing copy lines up with the transcript, for services/transcript-time.ts.
-     * `[]` until known, and whenever there is no shift. */
+     * `[]` until known, and whenever there is no shift; after a renewal the previous copy's
+     * stand in until the new copy's arrive. */
     steps,
+    /** The copy playing was measured `aligned`, so a transcript time from `steps` is true
+     * transcript time (equal to the position when there are no steps). False until the
+     * answer for this copy is in, and whenever it was anything else. */
+    measured,
     load,
     play,
     pause,

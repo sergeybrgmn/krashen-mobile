@@ -13,12 +13,30 @@ const SERVER_SAVE_MS = 30_000;
 /** After a seek or pause, wait for the position to settle before saving. */
 const SETTLE_MS = 1_500;
 
+/** What a copy was last written with. */
+interface Saved {
+  position: number;
+  transcriptPosition: number | null;
+}
+
+/** Worth writing again: the position or the transcript position moved by a second or more,
+ * or the transcript position came or went (null ↔ a number). */
+function changed(saved: Saved | null, now: Saved): boolean {
+  if (!saved) return true;
+  if (Math.abs(saved.position - now.position) >= 1) return true;
+  if (saved.transcriptPosition === null || now.transcriptPosition === null) {
+    return saved.transcriptPosition !== now.transcriptPosition;
+  }
+  return Math.abs(saved.transcriptPosition - now.transcriptPosition) >= 1;
+}
+
 interface Options {
   episodeId: string | null;
   position: number;
-  /** `position` in transcript time (services/transcript-time.ts); equal to it until the
-   * shift for this copy is known, or when there is none. */
-  transcriptPosition: number;
+  /** `position` in transcript time (services/transcript-time.ts), only while the copy playing
+   * was measured `aligned` (equal to `position` when it has no steps); otherwise null, and
+   * saved as such: a stored transcript position is always a true one. */
+  transcriptPosition: number | null;
   duration: number;
   isPlaying: boolean;
   /** False until the player sits at its resume point; earlier, `position` is the
@@ -48,8 +66,8 @@ export function usePlaybackProgress({
   const latest = useRef({ episodeId, position, transcriptPosition, duration, ready, engaged });
   latest.current = { episodeId, position, transcriptPosition, duration, ready, engaged };
 
-  const savedLocally = useRef<number | null>(null);
-  const savedRemotely = useRef<number | null>(null);
+  const savedLocally = useRef<Saved | null>(null);
+  const savedRemotely = useRef<Saved | null>(null);
   const lastPushAt = useRef(0);
 
   const save = useCallback(
@@ -58,28 +76,28 @@ export function usePlaybackProgress({
         latest.current;
       if (!id || !isReady || !isEngaged || !Number.isFinite(pos)) return;
       const durationOrNull = dur > 0 ? dur : null;
-      const transcriptPos = Number.isFinite(latest.current.transcriptPosition)
-        ? Math.max(0, latest.current.transcriptPosition)
-        : pos;
+      const { transcriptPosition: tp } = latest.current;
+      const transcriptPos = tp !== null && Number.isFinite(tp) ? Math.max(0, tp) : null;
+      const now: Saved = { position: pos, transcriptPosition: transcriptPos };
 
-      if (savedLocally.current === null || Math.abs(savedLocally.current - pos) >= 1) {
-        savedLocally.current = pos;
+      if (changed(savedLocally.current, now)) {
+        savedLocally.current = now;
         void writeLocalProgress(id, {
           position: pos,
           duration: durationOrNull,
-          transcriptPosition: transcriptPos,
+          ...(transcriptPos !== null ? { transcriptPosition: transcriptPos } : {}),
           updatedAt: Date.now(),
         });
       }
 
       if (!push) return;
-      if (savedRemotely.current !== null && Math.abs(savedRemotely.current - pos) < 1) return;
+      if (!changed(savedRemotely.current, now)) return;
       lastPushAt.current = Date.now();
       const token = await getToken();
       if (!token) return; // guest: device copy only
       try {
         await saveEpisodeProgress(token, id, pos, durationOrNull, transcriptPos);
-        savedRemotely.current = pos;
+        savedRemotely.current = now;
       } catch {
         // Offline or server down: the device copy is newer and wins on next open.
       }
@@ -103,12 +121,13 @@ export function usePlaybackProgress({
     return () => clearInterval(timer);
   }, [isPlaying, save]);
 
-  // Paused, finished, or seeking while paused: save both once the position settles.
+  // Paused, finished, or seeking while paused: save both once the position settles. Also
+  // when the copy's shift arrives while paused, which moves only the transcript position.
   useEffect(() => {
     if (isPlaying) return;
     const timer = setTimeout(() => void save(true), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [isPlaying, position, save]);
+  }, [isPlaying, position, transcriptPosition, save]);
 
   // Leaving the app — it may never come back to the foreground.
   useEffect(() => {

@@ -118,8 +118,8 @@ export interface PlaybackProgress {
   /** Seconds, as the player measured it; null if it wasn't known at save time. */
   duration: number | null;
   /** Where that is in the transcript (seconds), which can differ from `position` on shows
-   * that stitch ads into each download. Null when the app that saved it didn't send one;
-   * absent from servers older than the field. */
+   * that stitch ads into each download. Null when the app that saved it didn't send one (it
+   * sends one only for a copy measured `aligned`); absent from servers older than the field. */
   transcript_position?: number | null;
   /** Server clock (ISO 8601). */
   updated_at: string;
@@ -129,7 +129,7 @@ export interface PlaybackProgress {
 export interface AudioSyncRequest {
   /** The final URL the player uses, after redirects. At most 2,048 characters. */
   resolved_url: string;
-  /** The copy's total size, from the `Content-Range` of a `bytes=0-0` request. */
+  /** The copy's total size, from the `Content-Range` of the resolve request. */
   byte_length: number;
 }
 

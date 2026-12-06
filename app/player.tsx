@@ -78,6 +78,9 @@ import { toListenerTime, toTranscriptTime } from '@/services/transcript-time';
 const MAX_RECORDING_MS = 20_000;
 // A streaming answer reaches the screen in batches at most this often.
 const REVEAL_INTERVAL_MS = 50;
+// Phrase-back must move the listener back at least this far (or as far as the phrase is in
+// the transcript, if less); otherwise it skips back 15 s instead.
+const PHRASE_BACK_MIN_S = 0.5;
 
 /** Opens a discussion with `turn`, or adds it to the one open. An earlier turn the server
  * never saved (a canned answer, or one that broke off) gives way to it. */
@@ -203,7 +206,9 @@ export default function PlayerScreen() {
   usePlaybackProgress({
     episodeId: episodeId ?? null,
     position: player.position,
-    transcriptPosition: transcriptTime,
+    // Saved only when it is known to be true: until the copy is measured, `transcriptTime`
+    // is the player position, which on a shifted copy is off by the shift.
+    transcriptPosition: player.measured ? transcriptTime : null,
     duration: player.duration,
     isPlaying: player.isPlaying,
     ready: player.ready,
@@ -855,11 +860,22 @@ export default function PlayerScreen() {
   }, [handleAskStart]);
 
   // Back one phrase rather than a fixed number of seconds; without a transcript to step
-  // through (none loaded, or before the first segment) it falls back to 15 seconds.
+  // through (none loaded, or before the first segment) it falls back to 15 seconds. It also
+  // does where the listener's copy lacks part of the transcript (a shorter ad break): the
+  // phrase's start can then map to a listener time at or after where they are, and "back"
+  // would barely move or would jump forward. With no steps the two distances compared below
+  // are equal, so the phrase is always used, as before.
   const handleBack = useCallback(() => {
     const target = segmentRewindTarget(segments, transcriptTime);
-    if (target === null) void player.skip(-15);
-    else void player.seek(toListenerTime(target, player.steps));
+    if (target !== null) {
+      const listenerTarget = toListenerTime(target, player.steps);
+      const needed = Math.min(PHRASE_BACK_MIN_S, transcriptTime - target);
+      if (player.position - listenerTarget >= needed) {
+        void player.seek(listenerTarget);
+        return;
+      }
+    }
+    void player.skip(-15);
   }, [segments, transcriptTime, player]);
 
   const handleShowHistory = useCallback(() => {
