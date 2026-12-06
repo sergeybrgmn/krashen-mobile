@@ -39,8 +39,8 @@ export interface ResolvedAudio {
  * `no_total` (no usable `Content-Range`), `bad_url`, `too_large`. */
 export type ResolveFailure = string;
 
-/** The total from a `Content-Range` header (`bytes 0-0/111465942` → 111465942), or null when
- * there is none, it is unknown (`bytes 0-0/*`) or the header is malformed. */
+/** The total from a `Content-Range` header (`bytes 0-111465941/111465942` → 111465942), or
+ * null when there is none, it is unknown (`bytes 0-0/*`) or the header is malformed. */
 export function parseContentRange(header: string | null | undefined): number | null {
   if (!header) return null;
   const match = /^\s*bytes\s+(?:\d+\s*-\s*\d+|\*)\s*\/\s*(\d+)\s*$/i.exec(header);
@@ -56,9 +56,18 @@ export function urlHost(url: string): string | null {
 }
 
 /**
- * Follows the episode URL's redirects with a one-byte ranged GET (not HEAD, which some CDNs
- * mishandle) and returns the final URL and the copy's size, or null on any failure or after
- * {@link RESOLVE_TIMEOUT_MS}. Never throws.
+ * Follows the episode URL's redirects with a ranged GET for the whole file (`bytes=0-`; not
+ * HEAD, which some CDNs mishandle), cancelled as soon as the headers arrive, and returns the
+ * final URL and the copy's size, or null on any failure or after {@link RESOLVE_TIMEOUT_MS}.
+ * Never throws.
+ *
+ * `bytes=0-`, not a one-byte probe: once the copy is pinned, this is the only request a
+ * download tracker in front of the episode URL (Podtrac, Podscribe, Blubrry, OP3, …) sees for
+ * the session, and trackers drop tiny probes. OP3's published rule ignores every range of two
+ * bytes or fewer except `bytes=0-1`. A probe here would hide the listen from the show's
+ * download counts; a request for the file from its start is what a player sends, and is
+ * counted. Every host in the catalogue answers it with 206 and the same total as a probe
+ * (checked 2026-12-05).
  *
  * expo/fetch, not React Native's fetch, for two reasons found in RN 0.81's networking code:
  * RN's fetch resolves only once it has the whole body, so a CDN that ignores `Range` would
@@ -86,7 +95,7 @@ export async function resolveAudioUrl(
   const attempt = async (): Promise<ResolvedAudio | null> => {
     try {
       const response = await nativeFetch(url, {
-        headers: { Range: 'bytes=0-0', 'User-Agent': MEDIA_USER_AGENT },
+        headers: { Range: 'bytes=0-', 'User-Agent': MEDIA_USER_AGENT },
         // Nothing for the CDN to track us by; the player doesn't send our cookies either.
         credentials: 'omit',
         signal: controller.signal,
@@ -120,8 +129,8 @@ export async function resolveAudioUrl(
     return await Promise.race([attempt(), timeout]);
   } finally {
     clearTimeout(timer);
-    // Cancels the body (one byte, or the whole file from a CDN that ignored `Range`) and any
-    // request still running. A request that already completed has nothing left to cancel.
+    // Cancels the body, which is the whole file: only what arrived before this line is paid
+    // for. Also cancels any request still running.
     controller.abort();
   }
 }
