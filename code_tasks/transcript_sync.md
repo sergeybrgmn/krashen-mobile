@@ -42,7 +42,7 @@ Request, JSON:
 ```
 
 - `resolved_url`: the final URL the app's player will use, after redirects. Max 2,048 chars.
-- `byte_length`: the copy's total size, from the `Content-Range` of the app's `bytes=0-0`
+- `byte_length`: the copy's total size, from the `Content-Range` of the app's resolve
   request. Integer, 1 … 2,000,000,000.
 
 Response `200`:
@@ -85,6 +85,7 @@ podcast); anything else is `404`. Guests use this one.
 - A write **without** `transcript_position` stores `null`, overwriting an earlier value: an old
   app's write must not leave a stale transcript position behind. Don't `coalesce` it.
 - `transcript_position` is not clamped to `duration` (that is the listener copy's length).
+- Apps send `transcript_position` only while the copy that is playing was measured `aligned`; otherwise `null`. A stored value is always true transcript time.
 
 ## What to build
 
@@ -114,12 +115,18 @@ region `k` starts at `steps[k-1].from` with that step's shift.
 
 `resolveAudioUrl(url)`:
 
-- `fetch(url, { headers: { Range: 'bytes=0-0', 'User-Agent': MEDIA_USER_AGENT } })`. A ranged
+- `fetch(url, { headers: { Range: 'bytes=0-', 'User-Agent': MEDIA_USER_AGENT } })`. A ranged
   GET, not HEAD (some CDNs mishandle HEAD).
+- The range is the whole file (`bytes=0-`), never a one-byte probe. After pinning, this is the
+  only request a download tracker in front of the episode URL sees for the session, and
+  trackers drop tiny probes: OP3's published rule ignores every range of two bytes or fewer
+  except `bytes=0-1`. With `bytes=0-0` a listen in the app would vanish from the show's
+  download counts. Three visible shows are behind such trackers (American English Podcast,
+  Immersive Spanish, Español con Juan; catalogue of 2026-12-05).
 - Returns `{ url: response.url, byteLength, redirected }` where `byteLength` is the total from
-  `Content-Range` (`bytes 0-0/<total>`), or `null` on any failure: a non-2xx status, no usable
-  `response.url`, no parsable total, a timeout (3 s, `AbortController`).
-- Cancel or drain the body; never download the file here.
+  `Content-Range` (`bytes 0-<last>/<total>`), or `null` on any failure: a non-2xx status, no
+  usable `response.url`, no parsable total, a timeout (3 s, `AbortController`).
+- Cancel the body as soon as the headers arrive; never download the file here.
 - This costs the show nothing extra: the redirect chain, trackers included, is walked once per
   session, as the player did before. Do **not** resolve a second time "to be sure".
 
@@ -154,7 +161,10 @@ URL, so pinning must not turn a long pause into a dead player:
   with the pin older than that, **re-pin** before continuing: resolve again, swap the source,
   re-run the sync request, and carry the position across as
   `toListenerTime(toTranscriptTime(position, oldSteps), newSteps)` (use the old steps until the
-  new ones arrive, then correct once if the listener has not seeked since).
+  new ones arrive, then correct once if the listener has not seeked since). This only when the
+  old copy was measured `aligned`; otherwise the new copy starts at the same listener position,
+  with nothing to correct. Not on foreground while the listener wants it playing (it may only
+  be buffering).
 - A re-pin must keep the playback speed, whether it was playing, and the `engaged` flag.
   `load()` resets those today, so add a dedicated `repin(url, startPosition)` to the hook
   rather than calling `load()`.
@@ -163,7 +173,11 @@ URL, so pinning must not turn a long pause into a dead player:
   status has no error field; find what it does report on a 403 mid-stream on each platform, for
   example `playbackState` / `isLoaded` dropping while it should be playing), re-pin once. If you
   can't detect it reliably, say so in your report and rely on the age rule.
-- If a re-pin's resolve fails, fall back to the original URL with no steps.
+- If a re-pin's resolve fails and the copy has failed (the reactive case, or a player that
+  reports a failure), fall back to the original URL with no steps. If the re-pin was only for
+  age (play, seek, foreground), the copy was only presumed expired: keep it, carry out the seek
+  or play on it, and don't re-pin for age again for 60 s. A copy that has really expired then
+  fails, and the reactive case takes over.
 
 ### 4. Apply the shift (`app/player.tsx`)
 
@@ -171,7 +185,9 @@ Derive once per render: `transcriptTime = toTranscriptTime(player.position, step
 
 - `TranscriptPanel currentTime={transcriptTime}` (around line 987).
 - Phrase-back (around line 846): `segmentRewindTarget(segments, transcriptTime)`, then
-  `player.seek(toListenerTime(target, steps))`.
+  `player.seek(toListenerTime(target, steps))`. At a step whose shift goes down that can land
+  at or after the listener's position; if it isn't at least 0.5 s back (or as far back as the
+  phrase is in the transcript, if less), skip back 15 s instead.
 - Questions (around line 677): `timestamp: transcriptTime`. The backend already treats it as
   transcript time. This covers discussion follow-ups, which use the same call.
 - **Find every other place** where a player position meets a transcript time and convert it,
@@ -188,7 +204,9 @@ Derive once per render: `transcriptTime = toTranscriptTime(player.position, step
 
 - Save `transcript_position` next to `position` on every server save, and `transcriptPosition`
   in the device copy (`SavedProgress`, optional field; old stored values without it stay valid).
-  Before the steps are known (or when there are none) it equals `position`.
+  It is `null` (left out of the device copy) until the copy that is playing was measured
+  `aligned`; measured with no steps, it equals `position`. A save also happens when only the
+  transcript position changed (by 1 s or more, or between `null` and a number).
 - Read it back from the server (`fromServer`) and the device.
 - **Resume:** the copy this session pinned may differ from the one the position was saved on.
   If the saved progress has a transcript position, start at
@@ -221,8 +239,8 @@ There is no test framework in this repo; don't add one.
   - two steps, including a second step with `shift: 0`;
   - `toTranscriptTime(toListenerTime(t)) === t` for `t` in every region (within 1e-9);
   - `toListenerTime` never returns a negative number.
-- `parseContentRange`-style helper: `bytes 0-0/111465942` → 111465942; `bytes 0-0/*`, a missing
-  header and garbage → `null`.
+- `parseContentRange`-style helper: `bytes 0-111465941/111465942` and `bytes 0-0/111465942` →
+  111465942; `bytes 0-0/*`, a missing header and garbage → `null`.
 - Gates, all green: `npx tsc --noEmit` and `npm run lint`.
 - You can't run a device. Don't claim device behaviour you didn't see. In your report, list
   what must be checked by hand on Android and iPhone, in order.
