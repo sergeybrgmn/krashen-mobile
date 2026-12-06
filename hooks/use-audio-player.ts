@@ -15,6 +15,11 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 /** Matches the cadence expo-av was polled at, so the progress bar moves as before. */
 const STATUS_INTERVAL_MS = 250;
 
+/** iOS: how often a stream that should be playing but isn't is checked for a silent failure. */
+const FAILURE_POLL_MS = 3_000;
+/** …and how many failed readings in a row count as broken. */
+const FAILURE_POLL_READINGS = 2;
+
 /**
  * Whether expo-audio's status says the stream broke. Its status has no error field, and the
  * platforms show a failure differently (read from expo-audio 1.1's native code):
@@ -115,21 +120,28 @@ export function useAudioPlayer() {
   // player is rebuilt for a new source; releasing a player clears its controls natively.
   useEffect(() => {
     if (!source || !lockScreen) return;
-    player.setActiveForLockScreen(true, lockScreen, {
-      showSeekForward: true,
-      showSeekBackward: true,
-    });
+    try {
+      player.setActiveForLockScreen(true, lockScreen, {
+        showSeekForward: true,
+        showSeekBackward: true,
+      });
+    } catch {
+      // Android 12+ refuses to start the foreground service from the background, which a
+      // re-pin there can need (releasing the old player stopped it). Playback goes on.
+    }
   }, [player, source, lockScreen]);
 
   // Jump to the resume point once the source has loaded — exactly once per load:
   // Android reports buffering (including the buffering this seek causes) as
-  // `isLoaded: false`, so an effect cleanup can't be what guards the seek. Checks
-  // the native player too: right after a source swap the status hook can still
-  // report the previous player's state for a render.
+  // `isLoaded: false`, so an effect cleanup can't be what guards the seek. The native
+  // player must be loaded, and the status must agree once it is this player's own. After a
+  // source swap the status hook keeps the previous player's last status, and iOS sends a new
+  // player's first status only when it is ready, again with `isLoaded: true`: `isLoaded`
+  // doesn't change, but the status `id` does, so the effect depends on it.
   const startAppliedFor = useRef<typeof source>(null);
   useEffect(() => {
     if (ready || !source || startAppliedFor.current === source) return;
-    if (!status.isLoaded || !player.isLoaded) return;
+    if (!player.isLoaded || (ownStatus && !status.isLoaded)) return;
     startAppliedFor.current = source;
     (async () => {
       if (startAt > 0) await player.seekTo(startAt);
@@ -147,7 +159,7 @@ export function useAudioPlayer() {
       }
       setReady(true);
     })();
-  }, [ready, source, status.isLoaded, player, startAt]);
+  }, [ready, source, status.isLoaded, status.id, ownStatus, player, startAt]);
 
   // Covers lock-screen and headphone play as well as the in-app button.
   useEffect(() => {
@@ -163,7 +175,10 @@ export function useAudioPlayer() {
     else if (reportsPause(status)) wantsPlayRef.current = false;
   }, [status, ownStatus]);
 
-  const failed = !!source && ownStatus && reportsFailure(status, ready);
+  // iOS: the source the failure poll below found broken.
+  const [pollFailedFor, setPollFailedFor] = useState<typeof source>(null);
+  const failed =
+    !!source && ((ownStatus && reportsFailure(status, ready)) || pollFailedFor === source);
 
   // The duration last reported, for `hold` while a re-pin's new player loads.
   const lastDurationRef = useRef(0);
@@ -184,6 +199,7 @@ export function useAudioPlayer() {
       lastDurationRef.current = 0;
       wantsPlayRef.current = false;
       startAppliedFor.current = null;
+      setPollFailedFor(null);
       setReady(false);
       setEngaged(false);
     },
@@ -272,6 +288,34 @@ export function useAudioPlayer() {
     }
   }, [player, source, ready]);
 
+  // iOS reports nothing when an item fails after it loaded: if it was stalled at the time
+  // (buffering, then the request for more is refused), the status keeps saying it waits and the
+  // audio just stops. So while the listener wants it playing and it isn't, ask the native
+  // player. A healthy item stays `readyToPlay` through stalls and seeks (expo-audio's
+  // `isLoaded` is the item status, which only ever leaves `readyToPlay` for `failed`), so a
+  // failed reading means a failed item; two in a row are required all the same.
+  const pollForFailure =
+    Platform.OS === 'ios' &&
+    !!source &&
+    ready &&
+    ownStatus &&
+    !status.playing &&
+    !reportsPause(status) &&
+    !failed;
+  useEffect(() => {
+    if (!pollForFailure) return;
+    let failedReadings = 0;
+    const timer = setInterval(() => {
+      if (!wantsPlayRef.current || !isFailedNow()) {
+        failedReadings = 0;
+        return;
+      }
+      failedReadings += 1;
+      if (failedReadings >= FAILURE_POLL_READINGS) setPollFailedFor(source);
+    }, FAILURE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [pollForFailure, isFailedNow, source]);
+
   const wantsPlay = useCallback(() => wantsPlayRef.current, []);
 
   const changeSpeed = useCallback(
@@ -299,7 +343,7 @@ export function useAudioPlayer() {
     ready,
     /** The listener played or seeked since load — opening an episode and leaving isn't progress. */
     engaged,
-    /** The stream broke (see {@link reportsFailure}). */
+    /** The stream broke (see {@link reportsFailure}; on iOS also the failure poll). */
     failed,
     speed,
     audioUrl,
