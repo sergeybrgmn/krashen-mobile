@@ -8,6 +8,7 @@ import { posthog } from '@/services/analytics';
 import {
   type ResolvedAudio,
   fetchAudioSync,
+  isRetriableSyncStatus,
   resolveAudioUrl,
   urlHost,
 } from '@/services/audio-sync';
@@ -21,6 +22,16 @@ export const PIN_MAX_AGE_MS = 60 * 60 * 1000;
 /** After a renewal for age whose resolve failed (offline, say), the copy plays on and age
  * doesn't trigger another one for this long, so that each tap doesn't wait out a resolve. */
 const AGE_REPIN_RETRY_MS = 60_000;
+
+/** Before the 2nd, 3rd and 4th sync request for one pin, when the one before ended in a
+ * status worth asking again ({@link isRetriableSyncStatus}); at most 4 per pin. The server
+ * measures a copy with a few dozen small range requests to the audio CDN inside an 8 s budget,
+ * and now and then one of them stalls: the answer is `unknown`, and a rerun minutes later is
+ * clean (production checks, 2026-12-08: 2 stalled measurements in 17). It doesn't cache that
+ * failure, so asking again works; asking once left the transcript uncorrected for the pin's
+ * whole life (up to {@link PIN_MAX_AGE_MS}). The same goes for a timeout, a network error or
+ * a 5xx during a deploy. The endpoint allows 60 requests a minute; this is far inside it. */
+const SYNC_RETRY_DELAYS_MS: readonly number[] = [5_000, 20_000, 60_000];
 
 /** A smaller correction isn't worth a seek: transcript segment starts are only good to about a
  * second. */
@@ -99,7 +110,9 @@ function largestShift(steps: ShiftStep[]): number {
  *
  * - `load` resolves the episode URL first (at most 3 s) and plays the final URL, or the
  *   episode URL if resolving failed. With a pin it then asks the server for the copy's steps
- *   without waiting; until they arrive (and whenever there are none) `steps` is `[]`.
+ *   without waiting, and again a few times if the server couldn't measure it then
+ *   ({@link SYNC_RETRY_DELAYS_MS}); until they arrive (and whenever there are none) `steps`
+ *   is `[]`.
  *   `measured` says whether the copy playing was measured `aligned`: only then is a
  *   transcript time worth keeping.
  * - A pin older than {@link PIN_MAX_AGE_MS} is renewed when the listener presses play, seeks,
@@ -149,6 +162,8 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
   // Date.now() before which age doesn't trigger a renewal (see AGE_REPIN_RETRY_MS).
   const ageRetryAtRef = useRef(0);
   const aliveRef = useRef(true);
+  // The current pin's next sync request, waiting out its delay (see SYNC_RETRY_DELAYS_MS).
+  const syncRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -195,13 +210,29 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
     setCorrectionSeq((n) => n + 1);
   }, []);
 
-  /** Asks for the pinned copy's steps, without holding anything up. */
+  /** Drops a sync request still waiting to be asked again: its pin is being replaced, or the
+   * hook is going away. */
+  const cancelSyncRetry = useCallback(() => {
+    if (syncRetryRef.current === null) return;
+    clearTimeout(syncRetryRef.current);
+    syncRetryRef.current = null;
+  }, []);
+
+  // No sync request is asked after the hook is gone.
+  useEffect(() => cancelSyncRetry, [cancelSyncRetry]);
+
+  /** Asks for the pinned copy's steps, without holding anything up. An answer worth asking
+   * again for ({@link isRetriableSyncStatus}) leaves the copy unmeasured, as any failed answer
+   * does, and the same pin is asked again after {@link SYNC_RETRY_DELAYS_MS}; an `aligned` one
+   * then applies as the first would have. Only the first answer can move the listener (see
+   * checkAnchor): it consumes the anchor whatever it says, so a later `aligned` moves the
+   * transcript, never the audio. */
   const startSync = useCallback(
     (pin: PinnedCopy, repin: boolean) => {
       const episode = pin.episodeId;
       if (!episode) return;
-      const startedAt = Date.now();
-      void (async () => {
+      const ask = async (attempt: number) => {
+        const startedAt = Date.now();
         let token: string | null = null;
         try {
           token = await getToken();
@@ -221,15 +252,25 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
           max_shift_s: largestShift(result.steps),
           ms: Date.now() - startedAt,
           repin,
+          attempt,
         });
-        // A late answer for an earlier pin or episode changes nothing.
+        // A late answer for an earlier pin or episode changes nothing, and isn't asked again.
         if (!aliveRef.current || pinRef.current?.key !== pin.key) return;
         setMeasurement({ key: pin.key, aligned: result.status === 'aligned' });
         applySteps(result.steps);
         checkAnchor(pin.key);
-      })();
+        if (attempt > SYNC_RETRY_DELAYS_MS.length || !isRetriableSyncStatus(result.status)) return;
+        cancelSyncRetry();
+        syncRetryRef.current = setTimeout(() => {
+          syncRetryRef.current = null;
+          // Replacing the pin or unmounting clears this timer; checked again all the same.
+          if (!aliveRef.current || pinRef.current?.key !== pin.key) return;
+          void ask(attempt + 1);
+        }, SYNC_RETRY_DELAYS_MS[attempt - 1]);
+      };
+      void ask(1);
     },
-    [getToken, setMeasurement, applySteps, checkAnchor],
+    [getToken, setMeasurement, applySteps, checkAnchor, cancelSyncRetry],
   );
 
   /** One resolve per URL at a time: a second caller shares the one in flight rather than
@@ -289,6 +330,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       if (!expirable(pin)) return;
       const next: Pin = { ...pin, key: ++keyRef.current, url: pin.originalUrl, resolved: null };
       pinRef.current = next;
+      cancelSyncRetry();
       setMeasurement(null);
       anchorRef.current = null;
       correctionRef.current = null;
@@ -297,7 +339,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       intendedRef.current = { start, play };
       latest.current.inner.repin(pin.originalUrl, start, { play, engage });
     },
-    [setMeasurement, applySteps],
+    [cancelSyncRetry, setMeasurement, applySteps],
   );
 
   /**
@@ -360,6 +402,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       const start =
         transcriptTime !== null ? toListenerTime(transcriptTime, oldSteps) : listenerTime;
       pinRef.current = next;
+      cancelSyncRetry();
       setMeasurement(null);
       loadedKeyRef.current = null;
       reactiveRef.current = { last: trigger === 'failure', playedSince: false };
@@ -378,6 +421,7 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       pinMeasured,
       fallBack,
       fallBackStart,
+      cancelSyncRetry,
       setMeasurement,
       startSync,
     ],
@@ -448,8 +492,9 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
         pin = current;
       } else {
         // The previous pin is done with: a late sync answer for it must not land on this one
-        // while the resolve runs.
+        // while the resolve runs, nor a retry for it be asked.
         pinRef.current = null;
+        cancelSyncRetry();
         setMeasurement(null);
         applySteps([]);
         const outcome = await resolveOnce(originalUrl);
@@ -485,7 +530,16 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
       if (reuse) checkAnchor(pin.key);
       else if (isPinned(pin)) startSync(pin, false);
     },
-    [pinExpired, setMeasurement, applySteps, resolveOnce, capturePinned, checkAnchor, startSync],
+    [
+      pinExpired,
+      cancelSyncRetry,
+      setMeasurement,
+      applySteps,
+      resolveOnce,
+      capturePinned,
+      checkAnchor,
+      startSync,
+    ],
   );
 
   // The source reached its start point: that pin's copy works.
@@ -628,8 +682,9 @@ export function usePinnedAudioPlayer(episodeId: string | null) {
      * stand in until the new copy's arrive. */
     steps,
     /** The copy playing was measured `aligned`, so a transcript time from `steps` is true
-     * transcript time (equal to the position when there are no steps). False until the
-     * answer for this copy is in, and whenever it was anything else. */
+     * transcript time (equal to the position when there are no steps). False until an
+     * `aligned` answer for this copy is in, which may follow failed ones; false for good
+     * once the answers end in anything else. */
     measured,
     load,
     play,

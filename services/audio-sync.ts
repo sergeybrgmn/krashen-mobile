@@ -143,6 +143,21 @@ export interface AudioSyncResult {
   steps: ShiftStep[];
 }
 
+/**
+ * Whether an {@link AudioSyncResult} status may well be different if asked again: `unknown`
+ * (the server tried and failed this time; it doesn't cache that), `timeout`, `network`,
+ * `http_429` and any `http_5xx` (a deploy, say). Not `aligned` (done), `unavailable` (a fact
+ * about the episode or host), `invalid`, or any other `http_4xx` (401, 403, 404, 422: asking
+ * again gets the same answer).
+ */
+export function isRetriableSyncStatus(status: string): boolean {
+  if (status === 'unknown' || status === 'timeout' || status === 'network') return true;
+  const http = /^http_(\d+)$/.exec(status);
+  if (!http) return false;
+  const code = Number(http[1]);
+  return code === 429 || (code >= 500 && code <= 599);
+}
+
 function readSteps(shifts: unknown): ShiftStep[] | null {
   if (!Array.isArray(shifts)) return null;
   const steps: ShiftStep[] = [];

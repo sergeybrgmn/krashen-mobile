@@ -151,6 +151,18 @@ In the player screen's load effect (`app/player.tsx`, around line 229):
 - After a successful resolve, call `fetchAudioSync` **without waiting for it**: playback starts
   at once and the steps are applied when they arrive (state, keyed to the episode and the pinned
   URL; ignore a late answer for a previous episode or pin).
+- **Ask again when the copy couldn't be measured this time.** An answer of `unknown`,
+  `timeout`, `network`, `http_429` or any `http_5xx` is treated like any failed answer (no
+  steps, not measured), and the same pin is asked again after 5 s, 20 s and 60 s
+  (`SYNC_RETRY_DELAYS_MS`): at most 4 requests per pin, far inside the endpoint's 60 a minute.
+  `aligned`, `unavailable`, `invalid` and any other `http_4xx` end it. Each request gets a
+  fresh token. Replacing the pin (re-pin, fallback, another episode) or leaving the player
+  drops a pending one. Why: the server measures with a few dozen small range requests to the
+  CDN inside an 8 s budget; now and then one stalls and the answer is `unknown`, while a rerun
+  minutes later is clean (production checks, 2026-12-08: 2 stalled measurements in 17). The
+  server doesn't cache that failure, and asking once left the transcript uncorrected for the
+  pin's whole life. A later `aligned` applies like the first answer would have, except that it
+  never moves the playhead (see Resume in §5).
 
 **A pinned URL expires.** Megaphone's final URL carries a `timetoken` and stops working after a
 while; the backend task is measuring how long. Today the player just re-requests the original
@@ -213,7 +225,10 @@ Derive once per render: `transcriptTime = toTranscriptTime(player.position, step
   `toListenerTime(transcriptPosition, steps)`. The steps come from the sync request, which is
   not awaited, so: start at the saved `position` as today, and when the steps arrive, if the
   listener has not seeked yet and the corrected start differs by more than 2 s from where the
-  session started, seek once to the corrected place (keeping play/pause state).
+  session started, seek once to the corrected place (keeping play/pause state). Only the first
+  answer for the pin decides this, whatever it says: an `aligned` after a retry (§3) can come a
+  minute or more into listening, and then the transcript moves to the right line but the audio
+  stays where it is. The same holds for the correction after a re-pin.
 - `resumePosition`, `isFinished` and the episode-list progress bars keep using `position` and
   `duration`.
 
@@ -221,7 +236,8 @@ Derive once per render: `transcriptTime = toTranscriptTime(player.position, step
 
 - `audio_pinned`: `episode_id`, `redirected` (bool), `host` (of the resolved URL), `ms`,
   `ok` (bool), `repin` (bool).
-- `audio_sync`: `episode_id`, `status`, `steps` (count), `max_shift_s`, `ms`.
+- `audio_sync`: `episode_id`, `status`, `steps` (count), `max_shift_s`, `ms`, `attempt` (1–4).
+  One event per request, retries included; `ms` is that request's own duration.
 
 These are how we check on real devices that `response.url` really is the post-redirect URL on
 both platforms. No URLs or query strings in the props, only the host.
