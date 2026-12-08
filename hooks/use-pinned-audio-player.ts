@@ -108,7 +108,7 @@ function largestShift(steps: ShiftStep[]): number {
  * how that copy lines up with the transcript (`steps`, for services/transcript-time.ts).
  * Background: services/audio-sync.ts.
  *
- * - `load` resolves the episode URL first (at most 3 s) and plays the final URL, or the
+ * - `load` resolves the episode URL first (at most 8 s) and plays the final URL, or the
  *   episode URL if resolving failed. With a pin it then asks the server for the copy's steps
  *   without waiting, and again a few times if the server couldn't measure it then
  *   ({@link SYNC_RETRY_DELAYS_MS}); until they arrive (and whenever there are none) `steps`

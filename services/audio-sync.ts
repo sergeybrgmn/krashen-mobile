@@ -19,8 +19,13 @@ import type { ShiftStep } from '@/services/transcript-time';
  * is how the app behaved before.
  */
 
-/** The resolve is waited for before playback starts, so it gets little time. */
-const RESOLVE_TIMEOUT_MS = 3_000;
+/** The resolve is waited for before playback starts. It is not extra time: once it succeeds
+ * the player loads the final URL directly instead of walking the redirect chain itself. A
+ * timeout is the costly case: the wait is lost, the player then walks the whole chain again,
+ * and the copy goes unmeasured. Tracker chains are long: American English Podcast's passes 8
+ * hosts and took 1.6-2.7 s from a Mac on Wi-Fi (2026-12-08); with a 3 s limit an iPhone played
+ * that episode unpinned, transcript 26 s ahead after the pre-roll. */
+const RESOLVE_TIMEOUT_MS = 8_000;
 const SYNC_TIMEOUT_MS = 10_000;
 /** Contract limits for `/audio-sync`. A copy outside them can't be measured. */
 const MAX_URL_LENGTH = 2_048;

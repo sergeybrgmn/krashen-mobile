@@ -125,7 +125,8 @@ region `k` starts at `steps[k-1].from` with that step's shift.
   Immersive Spanish, Español con Juan; catalogue of 2026-12-05).
 - Returns `{ url: response.url, byteLength, redirected }` where `byteLength` is the total from
   `Content-Range` (`bytes 0-<last>/<total>`), or `null` on any failure: a non-2xx status, no
-  usable `response.url`, no parsable total, a timeout (3 s, `AbortController`).
+  usable `response.url`, no parsable total, a timeout (8 s, `AbortController`; 3 s at first,
+  see section 3).
 - Cancel the body as soon as the headers arrive; never download the file here.
 - This costs the show nothing extra: the redirect chain, trackers included, is walked once per
   session, as the player did before. Do **not** resolve a second time "to be sure".
@@ -142,8 +143,11 @@ Add the types and the two calls to `services/api.ts` in the style already there.
 In the player screen's load effect (`app/player.tsx`, around line 229):
 
 - Start `resolveAudioUrl(ep.audio_url)` as soon as the episode is known. It can only start
-  after the episode list arrives, so it adds its own time (one small request) before
-  `player.load`. Wait for it at most 3 s.
+  after the episode list arrives, so it adds its own time before `player.load`. Wait for it
+  at most 8 s. (First 3 s, on the idea of "one small request". Behind trackers it is a chain:
+  American English Podcast's passes 8 hosts, 1.6-2.7 s from a Mac on Wi-Fi, and with 3 s an
+  iPhone played it unpinned on 2026-12-08. A resolve that succeeds costs no start time, since
+  the player then skips the chain; a timeout costs the wait and the chain again.)
 - Call `player.load` with the resolved URL, or with the original `audio_url` if resolving
   failed. In that fallback there is no pin and no sync request: exactly today's behaviour.
 - Keep what the rest of the screen needs unchanged: `episode.audio_url` stays the original URL
