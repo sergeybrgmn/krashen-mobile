@@ -8,6 +8,7 @@ import { useMe } from '@/hooks/use-me';
 import { usePaywall } from '@/hooks/use-paywall';
 import { posthog } from '@/services/analytics';
 import { API_BASE_URL } from '@/services/api';
+import { purchasesAvailable } from '@/services/purchases';
 
 export type SpeechPhase = 'idle' | 'loading' | 'playing';
 /** Which control started a play: the Listen button in the panel's strip, or a turn's icon. */
@@ -298,9 +299,11 @@ export function useAnswerSpeech(episodeId: string | null) {
       const subscribed = me?.is_subscribed === true;
       if (!subscribed) {
         const purchased = await presentPaywall();
+        // False where no paywall could be shown (Android, for now): the alert said why.
         posthog?.capture('speech_paywall_shown', {
           episode_id: episodeIdRef.current,
           purchased,
+          paywall_available: purchasesAvailable,
         });
         // Stopped meanwhile (the panel closed, or the screen was left): nothing plays.
         if (!purchased || attempt !== attemptRef.current) return;

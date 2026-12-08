@@ -3,6 +3,15 @@ import Purchases, { LOG_LEVEL } from 'react-native-purchases';
 
 const RC_KEY_IOS = process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY ?? '';
 const RC_KEY_ANDROID = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY ?? '';
+const RC_KEY = Platform.OS === 'ios' ? RC_KEY_IOS : RC_KEY_ANDROID;
+
+/**
+ * False when this build has no RevenueCat key for its platform (Android, until
+ * Play billing is set up), so nothing can be bought and no paywall can be shown.
+ * Derived from the key rather than from configuration, so it holds before
+ * `configurePurchases()` runs too.
+ */
+export const purchasesAvailable = RC_KEY !== '';
 
 /**
  * The RevenueCat entitlement that grants Pro. This string is the only hard link
@@ -19,10 +28,9 @@ let configured = false;
  * Safe to call on web — silently skips if no key is available.
  */
 export function configurePurchases(): void {
-  const apiKey = Platform.OS === 'ios' ? RC_KEY_IOS : RC_KEY_ANDROID;
-  if (!apiKey || configured) return;
+  if (!RC_KEY || configured) return;
 
-  Purchases.configure({ apiKey });
+  Purchases.configure({ apiKey: RC_KEY });
 
   if (__DEV__) {
     Purchases.setLogLevel(LOG_LEVEL.DEBUG);

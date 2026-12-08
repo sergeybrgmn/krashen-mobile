@@ -179,7 +179,9 @@
     "requestFailed": "La solicitud falló ({{status}}).",
     "network": "Error de red al enviar la pregunta.",
     "paywallTitle": "Suscripción no disponible",
-    "paywallUnavailable": "No pudimos abrir las opciones de suscripción. Inténtalo de nuevo más tarde."
+    "paywallUnavailable": "No pudimos abrir las opciones de suscripción. Inténtalo de nuevo más tarde.",
+    "proUnavailableTitle": "Pro aún no está disponible en Android",
+    "proUnavailableAndroid": "Esta función necesita Krashen Pro, y Pro todavía no se puede comprar en Android. Estamos trabajando en ello."
   },
   "about": {
     "back": "← Volver a los podcasts",

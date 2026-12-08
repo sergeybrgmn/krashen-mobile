@@ -1,9 +1,9 @@
 import { useCallback } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';
 import { posthog } from '@/services/analytics';
-import { PRO_ENTITLEMENT } from '@/services/purchases';
+import { PRO_ENTITLEMENT, purchasesAvailable } from '@/services/purchases';
 
 /** Shape of the errors RevenueCat rejects with. All fields are best-effort. */
 type PaywallError = {
@@ -22,9 +22,14 @@ type PaywallError = {
  * The paywall is designed in the RevenueCat dashboard — no React code needed.
  * It auto-closes on successful purchase and returns the result.
  *
- * Failures are contained here rather than at the six call sites. That matters
+ * Failures are contained here rather than at the seven call sites. That matters
  * most on the Pro-gated player, where an uncaught throw skipped the
  * `router.back()` branch and stranded the user on a screen they couldn't use.
+ *
+ * A build with no RevenueCat key for its platform (Android, until Play billing
+ * is set up) can't show a paywall at all, so it gets an alert saying why and
+ * `false`. That is handled here for the same reason: every call site already
+ * treats `false` as "did not buy".
  */
 export function usePaywall() {
   const { t } = useTranslation();
@@ -47,6 +52,18 @@ export function usePaywall() {
   );
 
   const presentPaywall = useCallback(async (): Promise<boolean> => {
+    // No key for this platform: RevenueCat was never configured, and the paywall
+    // would show nothing at all. Say why instead; no paywall_shown, as none was.
+    if (!purchasesAvailable) {
+      posthog?.capture('paywall_unavailable', { platform: Platform.OS });
+      if (Platform.OS === 'android') {
+        Alert.alert(t('errors.proUnavailableTitle'), t('errors.proUnavailableAndroid'));
+      } else {
+        Alert.alert(t('errors.paywallTitle'), t('errors.paywallUnavailable'));
+      }
+      return false;
+    }
+
     posthog?.capture('paywall_shown');
 
     let result: PAYWALL_RESULT;
@@ -74,7 +91,7 @@ export function usePaywall() {
     posthog?.capture(purchased ? 'paywall_purchased' : 'paywall_dismissed');
 
     return purchased;
-  }, [reportFailure]);
+  }, [reportFailure, t]);
 
   return presentPaywall;
 }
