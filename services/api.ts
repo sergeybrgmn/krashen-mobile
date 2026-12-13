@@ -1,5 +1,4 @@
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://pregunta.app';
+import { apiFetch, type ApiFetchOptions } from '@/services/api-route';
 
 export interface Podcast {
   id: string;
@@ -164,8 +163,12 @@ export type ApiError = Error & {
   detail?: { code?: string; message?: string; reset_at?: string };
 };
 
-async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, init);
+async function fetchJSON<T>(
+  path: string,
+  init?: RequestInit,
+  options?: ApiFetchOptions,
+): Promise<T> {
+  const res = await apiFetch(path, init, options);
   if (!res.ok) {
     const err = new Error(`API ${res.status}`) as ApiError;
     err.status = res.status;
@@ -234,7 +237,7 @@ export function fetchDemoEpisodeData(
 }
 
 export async function fetchMe(token: string): Promise<Me> {
-  const res = await fetch(`${API_BASE_URL}/api/me`, {
+  const res = await apiFetch('/api/me', {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
@@ -253,7 +256,7 @@ export async function updateMe(
     fluent_mode?: boolean;
   },
 ): Promise<Me> {
-  const res = await fetch(`${API_BASE_URL}/api/me`, {
+  const res = await apiFetch('/api/me', {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -274,7 +277,7 @@ export async function updateMe(
  * so this doesn't route through fetchJSON. Callers must sign out afterwards:
  * the session's token now refers to a user that no longer exists. */
 export async function deleteMe(token: string): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/api/me`, {
+  const res = await apiFetch('/api/me', {
     method: 'DELETE',
     headers: authHeaders(token),
   });
@@ -289,14 +292,19 @@ export async function deleteMe(token: string): Promise<void> {
  * repeat saves of the same coordinates return the same row. May throw an
  * {@link ApiError} with `detail.code` `pro_required` or `saved_words_limit_reached`. */
 export function saveWord(token: string, input: SaveWordInput): Promise<SavedWord> {
-  return fetchJSON('/api/saved-words', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+  return fetchJSON(
+    '/api/saved-words',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(input),
     },
-    body: JSON.stringify(input),
-  });
+    // Idempotent, so safe to send again on the other route.
+    { retry: true },
+  );
 }
 
 export function fetchSavedWords(
@@ -318,7 +326,7 @@ export function fetchSavedWords(
 /** Delete a saved word. The backend answers 204 with an empty body, so this
  * doesn't route through fetchJSON (which would fail parsing an empty response). */
 export async function deleteSavedWord(token: string, id: string): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/api/saved-words/${id}`, {
+  const res = await apiFetch(`/api/saved-words/${id}`, {
     method: 'DELETE',
     headers: authHeaders(token),
   });
@@ -364,15 +372,20 @@ export function postAudioSync(
   body: AudioSyncRequest,
   signal?: AbortSignal,
 ): Promise<AudioSyncResponse> {
-  return fetchJSON(`/api/episode/${episodeId}/audio-sync`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+  return fetchJSON(
+    `/api/episode/${episodeId}/audio-sync`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal,
     },
-    body: JSON.stringify(body),
-    signal,
-  });
+    // A measurement that changes nothing on the server, so safe to send again.
+    { retry: true },
+  );
 }
 
 /** {@link postAudioSync} for guests, on demo episodes only (anything else is a 404). */
@@ -381,12 +394,16 @@ export function postDemoAudioSync(
   body: AudioSyncRequest,
   signal?: AbortSignal,
 ): Promise<AudioSyncResponse> {
-  return fetchJSON(`/api/demo/episode/${episodeId}/audio-sync`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
+  return fetchJSON(
+    `/api/demo/episode/${episodeId}/audio-sync`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    },
+    { retry: true },
+  );
 }
 
 /** The user's progress for every episode of a podcast they've played. */

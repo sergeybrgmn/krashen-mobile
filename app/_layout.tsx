@@ -13,6 +13,7 @@ import { tokenCache } from '@/services/auth';
 import '@/services/i18n';
 import { configurePurchases, identifyUser, resetUser } from '@/services/purchases';
 import { configureAnalytics, identifyAnalyticsUser, resetAnalyticsUser } from '@/services/analytics';
+import { startApiRoute } from '@/services/api-route';
 import { configureCrisp, identifyCrispUser, resetCrispUser } from '@/services/crisp';
 import { clearLocalProgress } from '@/services/playback-progress';
 
@@ -28,6 +29,10 @@ void configureAnalytics();
 
 // Initialize Crisp chat SDK (no-op if website id missing).
 configureCrisp();
+
+// Check in the background whether krashen.app is reachable, or blocked and the relay is needed
+// (no-op without a relay, e.g. against a local backend). Requests don't wait for it.
+startApiRoute();
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { isSignedIn, isLoaded, userId } = useAuth();

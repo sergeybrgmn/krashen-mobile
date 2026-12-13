@@ -1,4 +1,11 @@
-import { API_BASE_URL, type ApiError } from '@/services/api';
+import type { ApiError } from '@/services/api';
+import {
+  apiBase,
+  checkRoute,
+  FALLBACK_API_BASE,
+  onRouteChange,
+  PRIMARY_API_BASE,
+} from '@/services/api-route';
 
 /** One Server-Sent Event, its `data` line already parsed as JSON. */
 export interface SseEvent {
@@ -52,7 +59,8 @@ export type AskStreamError = Error & {
 
 /** A full answer takes well under 10 s. On Android this bounds the whole call (OkHttp
  * `callTimeout`), where the old request could wait forever; on iOS RN passes it to
- * `NSURLRequest.timeoutInterval`, which counts time without any data arriving. */
+ * `NSURLRequest.timeoutInterval`, which counts time without any data arriving. Per attempt:
+ * a question sent again on the other route gets its own. */
 const TIMEOUT_MS = 45_000;
 
 /** Cuts the complete events (each ends with a blank line) off the front of `buffer`.
@@ -130,22 +138,13 @@ export function streamQuestion(
     let settled = false;
     let question: string | null = null;
     let deltas = '';
-    // How much of responseText has been parsed, and the unfinished event after it.
-    let consumed = 0;
-    let pending = '';
-
-    const xhr = new XMLHttpRequest();
+    // Whether the question has been sent a second time, on the other route. Once at most.
+    let retried = false;
 
     const fail = (err: AskStreamError) => {
       if (settled) return;
       settled = true;
       reject(err);
-    };
-
-    // A non-2xx status known from the headers wins: the body is an error, not a stream.
-    const lost = (kind: 'network' | 'timeout', message: string) => {
-      if (xhr.status && !isOk(xhr.status)) fail(httpError(xhr.status));
-      else fail(streamError(kind, message, question !== null));
     };
 
     const handle = ({ event, data }: SseEvent) => {
@@ -187,59 +186,143 @@ export function streamQuestion(
       }
     };
 
-    const consume = (tail = '') => {
-      const text = xhr.responseText;
-      const { events, rest } = parseSseEvents(pending + text.slice(consumed) + tail);
-      consumed = text.length;
-      pending = rest;
-      for (const event of events) {
-        if (settled) return;
-        handle(event);
-      }
+    /**
+     * Sends the question to `base`. The question uses up one of the user's, so it goes a second
+     * time only when the first can't have reached the server: it failed, or was still waiting,
+     * on the primary with nothing received, and a probe has found the primary unreachable. Not
+     * the other way round: a switch back to the primary says nothing about the relay, and a
+     * request there may well be in the middle of speech-to-text.
+     */
+    const send = (base: string) => {
+      // How much of responseText has been parsed, and the unfinished event after it.
+      let consumed = 0;
+      let pending = '';
+      // Whether headers or any of the body arrived. Not `responseText === ''`: when a request
+      // fails, RN puts the native error message in responseText.
+      let received = false;
+      // Set when this request is given up for one on the other route; nothing it does after
+      // that counts.
+      let dropped = false;
+      const mayMove = !retried && base === PRIMARY_API_BASE && FALLBACK_API_BASE !== null;
+
+      const xhr = new XMLHttpRequest();
+
+      const resend = (next: string) => {
+        dropped = true;
+        retried = true;
+        send(next);
+      };
+
+      // A switch away from the primary before anything arrived: the request is most likely
+      // held by a block that drops packets, which the OS takes a minute to give up on.
+      const unsubscribe = mayMove
+        ? onRouteChange((to) => {
+            if (to === base || settled || dropped || xhr.readyState >= xhr.HEADERS_RECEIVED) {
+              return;
+            }
+            unsubscribe();
+            // Before the abort, whose events this request must ignore.
+            dropped = true;
+            xhr.abort();
+            resend(to);
+          })
+        : () => {};
+
+      // A non-2xx status known from the headers wins: the body is an error, not a stream.
+      const lost = (kind: 'network' | 'timeout', message: string) => {
+        if (xhr.status && !isOk(xhr.status)) fail(httpError(xhr.status));
+        else fail(streamError(kind, message, question !== null));
+      };
+
+      const consume = (tail = '') => {
+        const text = xhr.responseText;
+        const { events, rest } = parseSseEvents(pending + text.slice(consumed) + tail);
+        consumed = text.length;
+        pending = rest;
+        for (const event of events) {
+          if (settled) return;
+          handle(event);
+        }
+      };
+
+      xhr.onreadystatechange = () => {
+        if (dropped) return;
+        if (xhr.readyState === xhr.HEADERS_RECEIVED || xhr.readyState === xhr.LOADING) {
+          received = true;
+        }
+        // Every status but 403 fails without its body; a 403 waits for `load` to read
+        // `detail.code`.
+        if (
+          xhr.readyState === xhr.HEADERS_RECEIVED &&
+          !isOk(xhr.status) &&
+          xhr.status !== 403
+        ) {
+          fail(httpError(xhr.status));
+        }
+      };
+      xhr.onprogress = () => {
+        if (dropped) return;
+        received = true;
+        if (settled || !isOk(xhr.status)) return;
+        consume();
+      };
+      xhr.onload = () => {
+        if (dropped) return;
+        unsubscribe();
+        if (!isOk(xhr.status)) {
+          fail(httpError(xhr.status, xhr.responseText));
+          return;
+        }
+        // Whatever the last progress event didn't carry. The trailing blank line
+        // completes a final event the server closed without one.
+        if (!settled) consume('\n\n');
+        fail(streamError('network', 'Stream ended without done or error', question !== null));
+      };
+      xhr.onerror = () => {
+        if (dropped) return;
+        unsubscribe();
+        if (xhr.status !== 0) {
+          lost('network', 'Network request failed');
+          return;
+        }
+        // Failed at network level: perhaps a block. Check the route; only a question that may
+        // be sent again waits for the answer.
+        const check = checkRoute('ask_failed');
+        if (settled || received || !mayMove) {
+          lost('network', 'Network request failed');
+          return;
+        }
+        void check.then(() => {
+          const next = apiBase();
+          if (!settled && next !== base) resend(next);
+          else lost('network', 'Network request failed');
+        });
+      };
+      xhr.ontimeout = () => {
+        if (dropped) return;
+        unsubscribe();
+        if (xhr.status === 0) void checkRoute('ask_failed');
+        lost('timeout', 'Network request timed out');
+      };
+
+      // A fresh body per attempt: one that has been sent can't be sent again.
+      const formData = new FormData();
+      formData.append('episode_id', params.episodeId);
+      formData.append('timestamp', String(params.timestamp));
+      formData.append('response_language', params.responseLanguage);
+      if (params.conversationId) formData.append('conversation_id', params.conversationId);
+      formData.append('question_audio', {
+        uri: params.audioUri,
+        type: 'audio/mp4',
+        name: 'q.m4a',
+      } as unknown as Blob);
+
+      xhr.open('POST', `${base}/api/ask/stream`);
+      xhr.setRequestHeader('Authorization', `Bearer ${params.token}`);
+      xhr.timeout = TIMEOUT_MS;
+      xhr.send(formData);
     };
 
-    xhr.onreadystatechange = () => {
-      // Every status but 403 fails without its body; a 403 waits for `load` to read
-      // `detail.code`.
-      if (
-        xhr.readyState === xhr.HEADERS_RECEIVED &&
-        !isOk(xhr.status) &&
-        xhr.status !== 403
-      ) {
-        fail(httpError(xhr.status));
-      }
-    };
-    xhr.onprogress = () => {
-      if (settled || !isOk(xhr.status)) return;
-      consume();
-    };
-    xhr.onload = () => {
-      if (!isOk(xhr.status)) {
-        fail(httpError(xhr.status, xhr.responseText));
-        return;
-      }
-      // Whatever the last progress event didn't carry. The trailing blank line
-      // completes a final event the server closed without one.
-      if (!settled) consume('\n\n');
-      fail(streamError('network', 'Stream ended without done or error', question !== null));
-    };
-    xhr.onerror = () => lost('network', 'Network request failed');
-    xhr.ontimeout = () => lost('timeout', 'Network request timed out');
-
-    const formData = new FormData();
-    formData.append('episode_id', params.episodeId);
-    formData.append('timestamp', String(params.timestamp));
-    formData.append('response_language', params.responseLanguage);
-    if (params.conversationId) formData.append('conversation_id', params.conversationId);
-    formData.append('question_audio', {
-      uri: params.audioUri,
-      type: 'audio/mp4',
-      name: 'q.m4a',
-    } as unknown as Blob);
-
-    xhr.open('POST', `${API_BASE_URL}/api/ask/stream`);
-    xhr.setRequestHeader('Authorization', `Bearer ${params.token}`);
-    xhr.timeout = TIMEOUT_MS;
-    xhr.send(formData);
+    send(apiBase());
   });
 }

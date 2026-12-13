@@ -50,7 +50,11 @@ Three screens to be built:
 
 ### Backend API
 
-Base URL configurable via `EXPO_PUBLIC_API_BASE_URL` (default: `https://pregunta.app`). Endpoints:
+Base URL configurable via `EXPO_PUBLIC_API_BASE_URL` (default: `https://pregunta.app`).
+
+Fallback route: on match days Spanish ISPs block krashen.app's Cloudflare addresses, so while the primary is unreachable every API call goes to a relay that forwards `/api/*` unchanged: `EXPO_PUBLIC_API_FALLBACK_BASE_URL`, by default `https://alt.krashen.app` when the primary is exactly `https://krashen.app`, otherwise none (no relay, no probes). `services/api-route.ts` decides the route by probing `GET /api/health` (at launch, on return to the foreground after 5 min, after a network-level failure, every 10 min while on the relay) and owns the base: build URLs from `apiBase()` and send through `apiFetch()`, never from a constant. Requests never wait for a probe unless they already failed. See `code_tasks/api_fallback.md`.
+
+Endpoints:
 
 | Method | Path | Auth |
 |--------|------|------|

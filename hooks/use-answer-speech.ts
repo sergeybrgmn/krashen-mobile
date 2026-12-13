@@ -7,7 +7,7 @@ import { useAuthToken } from '@/hooks/use-auth-token';
 import { useMe } from '@/hooks/use-me';
 import { usePaywall } from '@/hooks/use-paywall';
 import { posthog } from '@/services/analytics';
-import { API_BASE_URL } from '@/services/api';
+import { apiBase, checkRoute } from '@/services/api-route';
 import { purchasesAvailable } from '@/services/purchases';
 
 export type SpeechPhase = 'idle' | 'loading' | 'playing';
@@ -124,6 +124,32 @@ async function downloadSpeech(
     throw e;
   }
   return file.uri;
+}
+
+function speechUrl(base: string, questionId: string): string {
+  return `${base}/api/questions/${questionId}/speech`;
+}
+
+/**
+ * {@link downloadSpeech} from the current API route. A failure without an HTTP status means no
+ * server answered, perhaps because of a block: if a check then moves the route, and the play is
+ * still `wanted`, once more from there before giving up.
+ */
+async function downloadSpeechOnRoute(
+  questionId: string,
+  headers: Record<string, string>,
+  wanted: () => boolean,
+): Promise<string> {
+  const base = apiBase();
+  try {
+    return await downloadSpeech(questionId, speechUrl(base, questionId), headers);
+  } catch (e) {
+    if (httpStatusOf(e) !== undefined || !wanted()) throw e;
+    await checkRoute('speech_failed');
+    const next = apiBase();
+    if (next === base || !wanted()) throw e;
+    return downloadSpeech(questionId, speechUrl(next, questionId), headers);
+  }
 }
 
 /** expo-file-system puts the status in the message: "response has status 403" on iOS,
@@ -332,12 +358,12 @@ export function useAnswerSpeech(episodeId: string | null) {
 
       // The header goes on every request the player makes: AVPlayer sends a `Range: bytes=0-1`
       // probe before the real request, and both need it.
-      const url = `${API_BASE_URL}/api/questions/${questionId}/speech`;
+      const url = speechUrl(apiBase(), questionId);
       const headers = { Authorization: `Bearer ${token}` };
       let audioSource: { uri: string; headers?: Record<string, string> } = { uri: url, headers };
       if (play.path === 'download') {
         try {
-          audioSource = { uri: await downloadSpeech(questionId, url, headers) };
+          audioSource = { uri: await downloadSpeechOnRoute(questionId, headers, isCurrent) };
         } catch (e) {
           if (isCurrent()) end(play, { kind: 'failed', reason: 'download', httpStatus: httpStatusOf(e) });
           return;
