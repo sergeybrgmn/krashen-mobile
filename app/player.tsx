@@ -27,6 +27,8 @@ import {
   type OpenDiscussion,
 } from '@/components/discussion-panel';
 import { ErrorModal } from '@/components/error-modal';
+import { ImportBanner } from '@/components/import-banner';
+import { useImportSheets } from '@/components/import-sheets';
 import { QuestionHistoryModal } from '@/components/question-history-modal';
 import { LanguageChoiceModal } from '@/components/language-choice-modal';
 import { PlaybackCard } from '@/components/playback-card';
@@ -49,6 +51,7 @@ import { useAnswerSpeech } from '@/hooks/use-answer-speech';
 import { useAudioRecorder } from '@/hooks/use-audio-recorder';
 import { useEpisodeData } from '@/hooks/use-episode-data';
 import { useExplanationLanguage } from '@/hooks/use-explanation-language';
+import { useImports } from '@/hooks/use-imports';
 import { useMe } from '@/hooks/use-me';
 import { usePaywall } from '@/hooks/use-paywall';
 import { usePinnedAudioPlayer } from '@/hooks/use-pinned-audio-player';
@@ -67,6 +70,7 @@ import {
   fetchEpisodes,
 } from '@/services/api';
 import { posthog } from '@/services/analytics';
+import { isImportActive } from '@/services/imports';
 import {
   type AskStreamError,
   type AskStreamResult,
@@ -164,6 +168,23 @@ export default function PlayerScreen() {
     remove: removeWordFromVocab,
     pending: savePending,
   } = useSavedWords(episodeId, targetLanguage ?? undefined);
+
+  // An episode the user added whose explanations are still being prepared: the player opens on
+  // the transcript, shows a banner, and switches to the explanations when they are ready.
+  const { imports, dismiss: dismissImport } = useImports();
+  const { openConfirm } = useImportSheets();
+  const underWay = episodeId
+    ? imports.filter((i) => i.episode.id === episodeId && isImportActive(i))
+    : [];
+  const underWayImport =
+    underWay.find((i) => i.target_language === targetLanguage) ?? underWay[0] ?? null;
+  // Followed until it is ready or failed, and replaced by a newer one under way (Try again).
+  const [trackedImportId, setTrackedImportId] = useState<string | null>(null);
+  useEffect(() => {
+    if (underWayImport) setTrackedImportId(underWayImport.id);
+  }, [underWayImport]);
+  const trackedImport = imports.find((i) => i.id === trackedImportId) ?? null;
+  const [importReadyNotice, setImportReadyNotice] = useState(false);
 
   // The discussion on screen in the transcript's place; null shows the transcript. Ask
   // while one is open is a follow-up to it.
@@ -300,6 +321,82 @@ export default function PlayerScreen() {
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [podcastId, episodeId, isSignedIn]);
+
+  // The episode's metadata again, without reloading the audio: after explanations in a new
+  // language are ready, so the explanation chip offers it.
+  const reloadEpisodeMeta = useCallback(async () => {
+    if (!podcastId || !episodeId || !isSignedIn) return;
+    try {
+      const jwtTemplate = process.env.EXPO_PUBLIC_CLERK_JWT_TEMPLATE;
+      const token = await getToken(jwtTemplate ? { template: jwtTemplate } : undefined);
+      if (!token) return;
+      const episodes = await fetchEpisodes(token, podcastId);
+      const ep = episodes.find((e) => e.id === episodeId);
+      if (ep) setEpisode(ep);
+    } catch {
+      // The chip keeps the languages it had.
+    }
+  }, [podcastId, episodeId, isSignedIn, getToken]);
+
+  // Opened while its explanations are on the way: the transcript in the import's language when
+  // the route gave none, or one the episode has no explanations in yet.
+  const adoptedImportRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!episode || !trackedImport || !isImportActive(trackedImport)) return;
+    if (adoptedImportRef.current === trackedImport.id) return;
+    const openedWithIt = adoptedImportRef.current === null;
+    adoptedImportRef.current = trackedImport.id;
+    if (!targetLanguage || !episode.explanation_languages.includes(targetLanguage)) {
+      setTargetLanguage(trackedImport.target_language);
+    }
+    // Opened before the explanations were there (not an import started from the player).
+    if (openedWithIt && trackedImport.status === 'explaining') {
+      posthog?.capture('import_listen_early', { episode_id: episodeId });
+    }
+  }, [episode, trackedImport, targetLanguage, episodeId]);
+
+  // Its explanations are ready: they load in place (words become tappable without reopening
+  // anything), the chip learns the language, and the banner says so for a few seconds.
+  const finishedImportRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (trackedImport?.status !== 'ready' || finishedImportRef.current === trackedImport.id) return;
+    finishedImportRef.current = trackedImport.id;
+    if (trackedImport.target_language !== targetLanguage) {
+      setTargetLanguage(trackedImport.target_language);
+    } else {
+      refetchEpisodeData();
+    }
+    void reloadEpisodeMeta();
+    setImportReadyNotice(true);
+    void dismissImport(trackedImport.id);
+  }, [trackedImport, targetLanguage, refetchEpisodeData, reloadEpisodeMeta, dismissImport]);
+
+  useEffect(() => {
+    if (!importReadyNotice) return;
+    const timer = setTimeout(() => setImportReadyNotice(false), 4000);
+    return () => clearTimeout(timer);
+  }, [importReadyNotice]);
+
+  const handleImportTryAgain = useCallback(() => {
+    if (!trackedImport || !episodeId) return;
+    void dismissImport(trackedImport.id);
+    // The player stays; the banner follows the new import.
+    openConfirm(
+      {
+        episodeId,
+        episodeTitle: episode?.title ?? trackedImport.episode.title,
+        minutes: null,
+        targetLanguage: trackedImport.target_language,
+      },
+      { stay: true },
+    );
+  }, [trackedImport, episodeId, episode, dismissImport, openConfirm]);
+
+  const handleImportBannerDismiss = useCallback(() => {
+    if (!trackedImport) return;
+    posthog?.capture('import_dismissed', { status: trackedImport.status });
+    void dismissImport(trackedImport.id);
+  }, [trackedImport, dismissImport]);
 
   // Pro-required episode: present paywall. On purchase, refresh /me so future
   // fetches see the new subscription state, and retry the data fetch.
@@ -1000,6 +1097,14 @@ export default function PlayerScreen() {
           />
         )}
 
+        {/* Explanations of an episode the user added, still on the way */}
+        <ImportBanner
+          item={trackedImport}
+          readyNotice={importReadyNotice}
+          onTryAgain={handleImportTryAgain}
+          onDismiss={handleImportBannerDismiss}
+        />
+
         {/* Transcript, or the discussion in its place while the episode is paused */}
         <View ref={transcriptRef} collapsable={false} style={styles.transcript}>
           {discussion ? (
@@ -1016,7 +1121,8 @@ export default function PlayerScreen() {
               explanations={explanations}
               currentTime={transcriptTime}
               transcriptWindow={transcriptWindow}
-              loading={dataLoading}
+              // Explanations arriving for a transcript already on screen load in place.
+              loading={dataLoading && segments.length === 0}
               onWordPress={handleWordPress}
               onWordHold={handleWordHold}
               onWordRelease={handleWordRelease}

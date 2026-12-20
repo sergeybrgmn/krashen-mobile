@@ -15,6 +15,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EpisodeCard } from '@/components/episode-card';
+import { ImportRow } from '@/components/import-row';
+import { useImportSheets } from '@/components/import-sheets';
 import { LanguageChoiceModal } from '@/components/language-choice-modal';
 import { LanguagePicker } from '@/components/language-picker';
 import { PodcastAbout } from '@/components/podcast-about';
@@ -32,6 +34,7 @@ import { useMe } from '@/hooks/use-me';
 import { usePaywall } from '@/hooks/use-paywall';
 import { usePodcasts } from '@/hooks/use-podcasts';
 import { Episode, Podcast } from '@/services/api';
+import { ImportItem } from '@/services/imports';
 import { posthog } from '@/services/analytics';
 import { isCrispConfigured, openPodcastRequestChat } from '@/services/crisp';
 import { matchesSearch } from '@/services/text-search';
@@ -91,7 +94,8 @@ export default function HomeScreen() {
 
   // An added episode became listenable, ready or failed: a new show, episode or explanation
   // language may be in the catalog now.
-  const { catalogVersion } = useImports();
+  const { catalogVersion, imports, dismiss: dismissImport } = useImports();
+  const { openProgress } = useImportSheets();
   const seenCatalogVersion = useRef(catalogVersion);
   useEffect(() => {
     if (seenCatalogVersion.current === catalogVersion) return;
@@ -274,6 +278,43 @@ export default function HomeScreen() {
 
   const pickerOptions = pendingEpisode?.explanation_languages ?? [];
 
+  // Episodes the user added: listenable ones open the player (the server lists them once they
+  // have a transcript), the rest the progress sheet.
+  const openImportPlayer = useCallback(
+    (item: ImportItem) => {
+      router.push({
+        pathname: '/player',
+        params: {
+          podcastId: item.podcast.id,
+          episodeId: item.episode.id,
+          targetLanguage: item.target_language,
+        },
+      });
+    },
+    [router],
+  );
+  const handleImportPress = useCallback(
+    (item: ImportItem) => {
+      if (item.status === 'ready' && item.can_listen) {
+        posthog?.capture('import_opened_ready', { source: 'home_row' });
+        void dismissImport(item.id);
+        openImportPlayer(item);
+      } else if (item.status === 'explaining' && item.can_listen) {
+        openImportPlayer(item);
+      } else {
+        openProgress(item.id);
+      }
+    },
+    [dismissImport, openImportPlayer, openProgress],
+  );
+  const handleImportDismiss = useCallback(
+    (item: ImportItem) => {
+      posthog?.capture('import_dismissed', { status: item.status });
+      void dismissImport(item.id);
+    },
+    [dismissImport],
+  );
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
@@ -302,6 +343,19 @@ export default function HomeScreen() {
         <ThemedText type="title" style={styles.pageTitle}>
           {t('home.title')}
         </ThemedText>
+
+        {imports.length > 0 && (
+          <View style={styles.imports}>
+            {imports.map((item) => (
+              <ImportRow
+                key={item.id}
+                item={item}
+                onPress={() => handleImportPress(item)}
+                onDismiss={() => handleImportDismiss(item)}
+              />
+            ))}
+          </View>
+        )}
 
         <LanguagePicker
           languages={languages}
@@ -490,6 +544,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   pageTitle: {
+    marginBottom: Spacing.lg,
+  },
+  imports: {
+    gap: Spacing.sm,
     marginBottom: Spacing.lg,
   },
   loader: {

@@ -42,7 +42,8 @@ export function ShowArtwork({ uri, title, size }: Props) {
 const styles = StyleSheet.create({
   box: {
     overflow: 'hidden',
-    backgroundColor: Colors.card,
+    // Lighter than the cards it sits on, so a missing cover still reads as a tile.
+    backgroundColor: 'rgba(148, 163, 184, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },

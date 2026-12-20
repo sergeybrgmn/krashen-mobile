@@ -314,35 +314,49 @@ export function ProfileDrawer({ visible, onClose }: ProfileDrawerProps) {
 
         {/* Plan & Quota — signed-in only */}
         {isSignedIn && (
-        <View style={styles.quotaSection}>
-          <View>
-            <ThemedText type="small" style={styles.quotaLabel}>
-              {t('profile.plan')}
-            </ThemedText>
-            {me?.is_subscribed ? (
-              <View style={styles.planRow}>
-                <ThemedText style={styles.planBadge}>{t('profile.planPro')}</ThemedText>
-                {me.subscription_expires_at ? (
-                  <ThemedText type="small" style={styles.expiryText}>
-                    {me.subscription_status === 'cancelled'
-                      ? t('profile.expires', { date: formatDate(me.subscription_expires_at, i18n.language) })
-                      : t('profile.renews', { date: formatDate(me.subscription_expires_at, i18n.language) })}
-                  </ThemedText>
-                ) : null}
+          <View style={styles.quotaSection}>
+            <View style={styles.quotaRow}>
+              <View>
+                <ThemedText type="small" style={styles.quotaLabel}>
+                  {t('profile.plan')}
+                </ThemedText>
+                {me?.is_subscribed ? (
+                  <View style={styles.planRow}>
+                    <ThemedText style={styles.planBadge}>{t('profile.planPro')}</ThemedText>
+                    {me.subscription_expires_at ? (
+                      <ThemedText type="small" style={styles.expiryText}>
+                        {me.subscription_status === 'cancelled'
+                          ? t('profile.expires', { date: formatDate(me.subscription_expires_at, i18n.language) })
+                          : t('profile.renews', { date: formatDate(me.subscription_expires_at, i18n.language) })}
+                      </ThemedText>
+                    ) : null}
+                  </View>
+                ) : (
+                  <ThemedText style={styles.planFree}>{t('profile.planFree')}</ThemedText>
+                )}
               </View>
-            ) : (
-              <ThemedText style={styles.planFree}>{t('profile.planFree')}</ThemedText>
-            )}
+              <View style={styles.quotaRight}>
+                <ThemedText style={styles.quotaValue}>
+                  {meLoading && !me ? '…' : me ? me.questions_left : '—'}
+                </ThemedText>
+                <ThemedText type="small" style={styles.quotaLabel}>
+                  {me?.is_subscribed ? t('profile.questionsLeftThisWeek') : t('profile.questionsLeft')}
+                </ThemedText>
+              </View>
+            </View>
+            {/* Podcasts the user adds themselves: what is left of the week's minutes. */}
+            {me?.is_subscribed &&
+              me.imports_enabled === true &&
+              me.import_minutes_left != null &&
+              me.import_minutes_limit != null && (
+                <ThemedText type="small" style={styles.importMinutes}>
+                  {t('imports.profileMinutes', {
+                    left: me.import_minutes_left,
+                    limit: me.import_minutes_limit,
+                  })}
+                </ThemedText>
+              )}
           </View>
-          <View style={styles.quotaRight}>
-            <ThemedText style={styles.quotaValue}>
-              {meLoading && !me ? '…' : me ? me.questions_left : '—'}
-            </ThemedText>
-            <ThemedText type="small" style={styles.quotaLabel}>
-              {me?.is_subscribed ? t('profile.questionsLeftThisWeek') : t('profile.questionsLeft')}
-            </ThemedText>
-          </View>
-        </View>
         )}
 
         {/* Menu */}
@@ -573,12 +587,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   quotaSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingVertical: Spacing.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
+  },
+  quotaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  importMinutes: {
+    color: Colors.textMuted,
+    textAlign: 'right',
+    marginTop: Spacing.sm,
   },
   quotaLabel: {
     color: Colors.textMuted,
