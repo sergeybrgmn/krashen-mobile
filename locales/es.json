@@ -67,6 +67,8 @@
     "notSupportedBody": "Krashen explica cada palabra de un episodio y, por ahora, puede hacerlo con programas en {{languages}}.",
     "askUs": "Pídenos que lo añadamos",
     "profileMinutes": "Te quedan {{left}} de {{limit}} minutos de podcast esta semana",
+    "anotherLanguage": "Otro idioma…",
+    "addExplanationsChip": "Añadir explicaciones",
     "time": {
       "underMinute": "menos de un minuto",
       "minutes_one": "aproximadamente {{count}} minuto",

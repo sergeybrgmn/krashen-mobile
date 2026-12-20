@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -14,6 +15,8 @@ interface Props {
   onConfirm: (lang: string) => void;
   onCancel: () => void;
   labelFn?: (code: string) => string;
+  /** A last row that is an action rather than a language ("Another language…"). */
+  extraOption?: { label: string; onPress: () => void };
 }
 
 const SCROLL_THRESHOLD = 8;
@@ -26,6 +29,7 @@ export function LanguageChoiceModal({
   onConfirm,
   onCancel,
   labelFn = getLanguageName,
+  extraOption,
 }: Props) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string>(
@@ -70,6 +74,16 @@ export function LanguageChoiceModal({
                   </ThemedText>
                 </Pressable>
               ))}
+              {extraOption && (
+                <Pressable
+                  style={[styles.option, styles.extraOption]}
+                  onPress={extraOption.onPress}
+                  accessibilityRole="button"
+                >
+                  <ThemedText style={styles.extraText}>{extraOption.label}</ThemedText>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.cyan} />
+                </Pressable>
+              )}
             </ScrollView>
           </View>
 
@@ -130,6 +144,16 @@ const styles = StyleSheet.create({
   optionText: {
     fontSize: 15,
     color: Colors.textPrimary,
+  },
+  extraOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderStyle: 'dashed',
+  },
+  extraText: {
+    fontSize: 15,
+    color: Colors.cyan,
   },
   optionTextSelected: {
     color: Colors.cyan,

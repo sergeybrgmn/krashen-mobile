@@ -67,6 +67,8 @@
     "notSupportedBody": "Krashen explains every word of an episode, and so far it can do that for shows in {{languages}}.",
     "askUs": "Ask us to add it",
     "profileMinutes": "{{left}} of {{limit}} podcast minutes left this week",
+    "anotherLanguage": "Another language…",
+    "addExplanationsChip": "Add explanations",
     "time": {
       "underMinute": "less than a minute",
       "minutes_one": "about {{count}} minute",

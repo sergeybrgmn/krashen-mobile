@@ -45,7 +45,7 @@ import { UserAvatar } from '@/components/user-avatar';
 import { WordExplanationModal } from '@/components/word-explanation-modal';
 import { WordPeek } from '@/components/word-peek';
 import { getDeviceLanguageCode } from '@/constants/device-locale';
-import { getLanguageName } from '@/constants/languages';
+import { LANGUAGES, getLanguageName } from '@/constants/languages';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useAnswerSpeech } from '@/hooks/use-answer-speech';
 import { useAudioRecorder } from '@/hooks/use-audio-recorder';
@@ -250,8 +250,15 @@ export default function PlayerScreen() {
   const deviceLocale = useMemo(() => getDeviceLanguageCode(), []);
   const responseLanguage = me?.response_language ?? deviceLocale;
 
-  const explanationOptions = episode?.explanation_languages ?? [];
+  const explanationOptions = useMemo(() => episode?.explanation_languages ?? [], [episode]);
   const canChangeExplanation = explanationOptions.length > 1;
+  // A Pro user can have the episode explained in any other language (it is added like an
+  // episode, within the week's minutes), so the chip is always there for them.
+  const canAddExplanationLanguage =
+    !!isSignedIn && me?.is_subscribed === true && me.imports_enabled === true;
+  // The chip's picker lists the episode's languages, or, after "Another language…", every one.
+  const [explanationPickerMode, setExplanationPickerMode] = useState<'episode' | 'any'>('episode');
+  const allLanguageCodes = useMemo(() => LANGUAGES.map((l) => l.code), []);
 
   // Load podcast & episode metadata
   useEffect(() => {
@@ -604,6 +611,58 @@ export default function PlayerScreen() {
       setExplanationPickerVisible(false);
     },
     [saveExplanationLanguage],
+  );
+
+  const openExplanationPicker = useCallback(() => {
+    setExplanationPickerMode(
+      explanationOptions.length === 0 && canAddExplanationLanguage ? 'any' : 'episode',
+    );
+    setExplanationPickerVisible(true);
+  }, [explanationOptions.length, canAddExplanationLanguage]);
+
+  // A language the episode has no explanations in: the confirm sheet for it. The player stays,
+  // the banner follows the import, and the player switches to the language when it is ready.
+  const handleAnotherLanguage = useCallback(
+    (lang: string) => {
+      setExplanationPickerVisible(false);
+      if (explanationOptions.includes(lang)) {
+        void handleExplanationConfirm(lang);
+        return;
+      }
+      if (!episodeId) return;
+      // The sheet is a modal of its own: open it once the picker's modal is gone, or iOS
+      // doesn't present it.
+      setTimeout(() => {
+        openConfirm(
+          {
+            episodeId,
+            episodeTitle: episode?.title ?? '',
+            minutes: null,
+            targetLanguage: lang,
+          },
+          {
+            stay: true,
+            onAdded: (item) => {
+              // Nothing had to be prepared: switch now.
+              if (item.status === 'ready') {
+                setTargetLanguage(item.target_language);
+                void reloadEpisodeMeta();
+                void dismissImport(item.id);
+              }
+            },
+          },
+        );
+      }, 400);
+    },
+    [
+      explanationOptions,
+      handleExplanationConfirm,
+      episodeId,
+      episode,
+      openConfirm,
+      reloadEpisodeMeta,
+      dismissImport,
+    ],
   );
 
   // Ask flow — gate on subscription/quota before recording.
@@ -1047,15 +1106,15 @@ export default function PlayerScreen() {
                 {podcast?.title ?? ''}
               </ThemedText>
             </Pressable>
-            {/* Explanation language chip — only when the user has a real choice */}
-            {targetLanguage && canChangeExplanation && (
-              <Pressable
-                style={styles.chip}
-                onPress={() => setExplanationPickerVisible(true)}
-              >
+            {/* Explanation language chip — only when the user has a real choice, which a Pro
+                user with imports always has */}
+            {((targetLanguage && canChangeExplanation) || canAddExplanationLanguage) && (
+              <Pressable style={styles.chip} onPress={openExplanationPicker}>
                 <Ionicons name="language-outline" size={14} color={Colors.textSecondary} />
                 <ThemedText style={styles.chipText}>
-                  {t('player.explanationsChip', { language: getLanguageName(targetLanguage) })}
+                  {targetLanguage
+                    ? t('player.explanationsChip', { language: getLanguageName(targetLanguage) })
+                    : t('imports.addExplanationsChip')}
                 </ThemedText>
                 <Ionicons name="chevron-down" size={14} color={Colors.textSecondary} />
               </Pressable>
@@ -1181,10 +1240,18 @@ export default function PlayerScreen() {
       <LanguageChoiceModal
         visible={explanationPickerVisible}
         title={t('languagePicker.chooseExplanations')}
-        options={explanationOptions}
-        initial={targetLanguage}
-        onConfirm={handleExplanationConfirm}
+        options={explanationPickerMode === 'any' ? allLanguageCodes : explanationOptions}
+        initial={explanationPickerMode === 'any' ? responseLanguage : targetLanguage}
+        onConfirm={explanationPickerMode === 'any' ? handleAnotherLanguage : handleExplanationConfirm}
         onCancel={() => setExplanationPickerVisible(false)}
+        extraOption={
+          canAddExplanationLanguage && explanationPickerMode === 'episode'
+            ? {
+                label: t('imports.anotherLanguage'),
+                onPress: () => setExplanationPickerMode('any'),
+              }
+            : undefined
+        }
       />
 
       {/* Error Modal */}
