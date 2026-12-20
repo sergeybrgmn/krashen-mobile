@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { ImportEpisodeRow } from '@/components/import-episode-row';
+import { useImportSheets } from '@/components/import-sheets';
 import type { ImportOpenSource } from '@/components/import-search';
 import { SearchField } from '@/components/search-field';
 import { ShowArtwork } from '@/components/show-artwork';
@@ -79,7 +80,8 @@ export function ImportShowPage({ podcastId, appleId, knownTitle, knownArtwork, s
   const getToken = useAuthToken();
   const { me, refetch: refetchMe } = useMe();
   const presentPaywall = usePaywall();
-  const { imports, refresh: refreshImports } = useImports();
+  const { imports, refresh: refreshImports, dismiss } = useImports();
+  const { openConfirm, openProgress } = useImportSheets();
   const { explanationLanguage, loaded: explanationLanguageLoaded } = useExplanationLanguage();
 
   // The explanation language the page is priced for: the saved one, the answers' language,
@@ -310,10 +312,37 @@ export function ImportShowPage({ podcastId, appleId, knownTitle, knownArtwork, s
     });
   };
 
-  const handleRowPress = (episode: ShowEpisode, state: ShowEpisodeState) => {
-    if (state === 'ready') {
+  const handleRowPress = (
+    episode: ShowEpisode,
+    state: ShowEpisodeState,
+    item: ImportItem | null,
+  ) => {
+    if (state === 'available' && language) {
+      openConfirm(
+        {
+          episodeId: episode.id,
+          episodeTitle: episode.title,
+          minutes: episode.minutes,
+          targetLanguage: language,
+        },
+        {
+          // Added in another language: the page is priced for that one from now on.
+          onAdded: (added) => {
+            if (added.target_language !== language) setLanguage(added.target_language);
+          },
+        },
+      );
+    } else if (state === 'in_progress') {
+      const importId = item?.id ?? episode.import_id;
+      if (importId) openProgress(importId);
+    } else if (state === 'ready') {
+      // The user's own import, now seen: off Home's list.
+      if (item?.status === 'ready') {
+        posthog?.capture('import_opened_ready', { source: 'show_page' });
+        void dismiss(item.id);
+      }
       openPlayer(episode);
-    } else if (state === 'unavailable') {
+    } else {
       posthog?.capture('import_blocked', { reason: episode.unavailable_reason ?? 'unavailable' });
     }
   };
@@ -491,7 +520,7 @@ export function ImportShowPage({ podcastId, appleId, knownTitle, knownArtwork, s
               activeImport={rowItem && isImportActive(rowItem) ? rowItem : null}
               language={language ?? 'en'}
               minutesLimit={info.minutesLimit}
-              onPress={() => handleRowPress(item, state)}
+              onPress={() => handleRowPress(item, state, rowItem)}
             />
           );
         }}
