@@ -1,7 +1,8 @@
 import { ClerkProvider, useAuth, useUser } from '@clerk/clerk-expo';
 import { enUS, esES } from '@clerk/localizations';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
+import * as Notifications from 'expo-notifications';
+import { Stack, router, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef } from 'react';
@@ -9,15 +10,22 @@ import { useTranslation } from 'react-i18next';
 import 'react-native-reanimated';
 
 import { ImportSheetsProvider } from '@/components/import-sheets';
+import { useAuthToken } from '@/hooks/use-auth-token';
 import { ImportsProvider } from '@/hooks/use-imports';
 import { MeProvider } from '@/hooks/use-me';
 import { tokenCache } from '@/services/auth';
 import '@/services/i18n';
 import { configurePurchases, identifyUser, resetUser } from '@/services/purchases';
-import { configureAnalytics, identifyAnalyticsUser, resetAnalyticsUser } from '@/services/analytics';
+import {
+  configureAnalytics,
+  identifyAnalyticsUser,
+  posthog,
+  resetAnalyticsUser,
+} from '@/services/analytics';
 import { startApiRoute } from '@/services/api-route';
 import { configureCrisp, identifyCrispUser, resetCrispUser } from '@/services/crisp';
 import { clearLocalProgress } from '@/services/playback-progress';
+import { configurePush, notificationPath, refreshPushToken } from '@/services/push';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -36,9 +44,41 @@ configureCrisp();
 // (no-op without a relay, e.g. against a local backend). Requests don't wait for it.
 startApiRoute();
 
+// Notifications that arrive while the app is open show as a banner.
+configurePush();
+
+/** A tapped notification (also the one that started the app) opens what it is about: an episode
+ * that is ready, or Home for one that failed. Waits for Clerk, so the player opens signed in. */
+function NotificationTaps() {
+  const { isLoaded } = useAuth();
+  const response = Notifications.useLastNotificationResponse();
+  const handledRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isLoaded || !response) return;
+    const key = `${response.notification.request.identifier}:${response.notification.date}`;
+    if (handledRef.current === key) return;
+    handledRef.current = key;
+    const path = notificationPath(response);
+    if (path) {
+      if (response.notification.request.content.data?.type === 'import_ready') {
+        posthog?.capture('import_opened_ready', { source: 'push' });
+      }
+      // Home is at the bottom of the stack: go back to it rather than stack another.
+      if (path === '/') router.dismissTo('/');
+      else router.push(path as Href);
+    }
+    // Handled once: not again on the next launch.
+    void Notifications.clearLastNotificationResponseAsync();
+  }, [isLoaded, response]);
+
+  return null;
+}
+
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { isSignedIn, isLoaded, userId } = useAuth();
   const { user } = useUser();
+  const getAuthToken = useAuthToken();
 
   // No cold-boot wall: signed-out users land on `index` (Home) in demo mode.
   // `/sign-in` is now intent-driven (presented as a modal from the gates) and
@@ -64,6 +104,8 @@ function AuthGate({ children }: { children: React.ReactNode }) {
         email: user?.primaryEmailAddress?.emailAddress,
         name: user?.fullName,
       });
+      // Only if notifications are already allowed; this never asks.
+      void refreshPushToken(getAuthToken);
     } else if (!isSignedIn && prevUserIdRef.current) {
       prevUserIdRef.current = null;
       void resetUser();
@@ -73,9 +115,14 @@ function AuthGate({ children }: { children: React.ReactNode }) {
       // device shouldn't inherit them.
       void clearLocalProgress();
     }
-  }, [isLoaded, isSignedIn, userId, user]);
+  }, [isLoaded, isSignedIn, userId, user, getAuthToken]);
 
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      <NotificationTaps />
+    </>
+  );
 }
 
 const CLERK_LOCALIZATIONS = { en: enUS, es: esES } as const;

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
@@ -8,9 +9,11 @@ import { ShowArtwork } from '@/components/show-artwork';
 import { ThemedText } from '@/components/themed-text';
 import { getLanguageName } from '@/constants/languages';
 import { Colors, Radii, Spacing } from '@/constants/theme';
+import { useAuthToken } from '@/hooks/use-auth-token';
 import { formatEta } from '@/services/eta';
 import { capitalizeFirst } from '@/services/import-format';
 import { ImportItem } from '@/services/imports';
+import { PushPermission, getPushPermission, requestPushPermission } from '@/services/push';
 
 const KNOWN_ERRORS = new Set([
   'audio_unavailable',
@@ -72,6 +75,50 @@ function Step({
         />
       )}
     </View>
+  );
+}
+
+/** "Notify me when it's ready": the only place the app asks for notifications. Asked: the line
+ * that one will come. Denied: nothing. */
+function NotifyControl() {
+  const { t } = useTranslation();
+  const getAuthToken = useAuthToken();
+  const [permission, setPermission] = useState<PushPermission | null>(null);
+  const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getPushPermission().then((p) => {
+      if (!cancelled) setPermission(p);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (permission === 'granted') {
+    return (
+      <View style={styles.notifyOn}>
+        <Ionicons name="notifications-outline" size={16} color={Colors.cyan} />
+        <ThemedText style={styles.notifyOnText}>{t('imports.progress.notifyOn')}</ThemedText>
+      </View>
+    );
+  }
+  if (permission !== 'undetermined') return null;
+  return (
+    <Pressable
+      style={styles.notifyButton}
+      disabled={asking}
+      onPress={async () => {
+        setAsking(true);
+        setPermission(await requestPushPermission(getAuthToken));
+        setAsking(false);
+      }}
+      accessibilityRole="button"
+    >
+      <Ionicons name="notifications-outline" size={16} color={Colors.cyan} />
+      <ThemedText style={styles.notifyButtonText}>{t('imports.progress.notifyAsk')}</ThemedText>
+    </Pressable>
   );
 }
 
@@ -201,6 +248,7 @@ export function ImportProgressSheet({ item, onDone, onListen, onTryAgain }: Prop
           {timeLine && <ThemedText style={styles.lineStrong}>{timeLine}</ThemedText>}
           {listenLine && <ThemedText style={styles.line}>{listenLine}</ThemedText>}
           <ThemedText style={styles.leave}>{t('imports.progress.leave')}</ThemedText>
+          <NotifyControl />
         </View>
       )}
 
@@ -307,6 +355,35 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: Colors.textMuted,
     marginTop: Spacing.md,
+  },
+  notifyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: Spacing.sm,
+    marginTop: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.cyan,
+  },
+  notifyButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.cyan,
+  },
+  notifyOn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginTop: Spacing.md,
+  },
+  notifyOnText: {
+    flexShrink: 1,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.textSecondary,
   },
   readyTitle: {
     fontSize: 18,

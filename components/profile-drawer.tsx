@@ -34,6 +34,7 @@ import { posthog } from '@/services/analytics';
 import { deleteMe, updateMe } from '@/services/api';
 import { PRO_ENTITLEMENT } from '@/services/purchases';
 import { setUiLanguage, SUPPORTED_UI_LANGUAGES, UiLanguage } from '@/services/i18n';
+import { unregisterPushToken } from '@/services/push';
 
 /** The store's copy differs per platform; Android variants carry this suffix in the locale files. */
 const STORE_SUFFIX = Platform.OS === 'android' ? 'Android' : '';
@@ -192,6 +193,16 @@ export function ProfileDrawer({ visible, onClose }: ProfileDrawerProps) {
     },
     [getToken, refetchMe],
   );
+
+  // This device stops getting the account's notifications. Before Clerk's signOut(): after it
+  // there is no token to call with. Best-effort, and it holds signing out up for 3 s at most.
+  const handleSignOut = useCallback(async () => {
+    const jwtTemplate = process.env.EXPO_PUBLIC_CLERK_JWT_TEMPLATE;
+    await unregisterPushToken(
+      async () => (await getToken(jwtTemplate ? { template: jwtTemplate } : undefined)) ?? null,
+    );
+    await signOut();
+  }, [getToken, signOut]);
 
   // Account deletion — required by App Store guideline 5.1.1(v). The backend
   // deletes the app data and the Clerk record in one all-or-nothing request, so
@@ -499,7 +510,7 @@ export function ProfileDrawer({ visible, onClose }: ProfileDrawerProps) {
           <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.xl }]}>
             <Pressable
               style={styles.signOutButton}
-              onPress={() => signOut()}
+              onPress={() => void handleSignOut()}
             >
               <Ionicons name="log-out-outline" size={20} color={Colors.error} />
               <ThemedText style={styles.signOutText}>{t('profile.signOut')}</ThemedText>

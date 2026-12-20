@@ -74,6 +74,7 @@ Endpoints:
 | GET | `/api/imports/quote` | Bearer JWT (Clerk), Pro — the price (minutes) and the wait of adding one episode |
 | GET/POST | `/api/imports` | Bearer JWT (Clerk) — the caller's imports (polled by `hooks/use-imports.tsx`) / add an episode |
 | POST | `/api/imports/{id}/dismiss` | Bearer JWT (Clerk) — hide an import from the list |
+| PUT/DELETE | `/api/me/push-token` | Bearer JWT (Clerk) — register this device's Expo push token / drop it on sign-out (`services/push.ts`) |
 
 ### Auth
 
