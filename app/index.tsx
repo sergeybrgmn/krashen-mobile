@@ -115,12 +115,14 @@ export default function HomeScreen() {
 
   // The whole catalog is already on the device (one ETag-cached call), so search
   // is a local filter combined with the language chip — no backend round-trip.
+  // Shows the user added (private to them) come first.
   const filteredPodcasts = useMemo(() => {
-    return podcasts.filter(
+    const matching = podcasts.filter(
       (p) =>
         (!languageFilter || p.language.toLowerCase() === languageFilter) &&
         matchesSearch(searchQuery, [p.title, p.description]),
     );
+    return [...matching.filter((p) => p.is_private), ...matching.filter((p) => !p.is_private)];
   }, [podcasts, languageFilter, searchQuery]);
 
   // Ignores the language chip: tells "we don't have it" apart from "it's there,
@@ -151,6 +153,30 @@ export default function HomeScreen() {
   // Guests browse only the demo podcasts, and an anonymous request has no one to
   // answer, so requests are for signed-in users.
   const canRequestPodcast = isCrispConfigured() && !!isSignedIn;
+  // Users add any podcast themselves (code_tasks/user_imports.md); it replaces the request.
+  // Off (the server's kill switch, or an older server): Home is as it was.
+  const importsOn = !!isSignedIn && me?.imports_enabled === true;
+  const openAddPodcast = useCallback(
+    (source: 'home_link' | 'search_empty') => {
+      router.push({
+        pathname: '/add-podcast',
+        params: source === 'search_empty' ? { q: trimmedQuery, source } : { source },
+      });
+    },
+    [router, trimmedQuery],
+  );
+  const openMoreEpisodes = useCallback(() => {
+    if (!selectedPodcast) return;
+    router.push({
+      pathname: '/add-podcast',
+      params: {
+        podcastId: selectedPodcast.id,
+        title: selectedPodcast.title,
+        artwork: selectedPodcast.cover_url ?? '',
+        source: 'more_episodes',
+      },
+    });
+  }, [router, selectedPodcast]);
   const handleRequestPodcast = useCallback(
     (source: 'search_empty' | 'home') => {
       const query = source === 'search_empty' ? trimmedQuery : undefined;
@@ -308,7 +334,20 @@ export default function HomeScreen() {
                 <ThemedText type="small">
                   {t('home.noResults', { query: trimmedQuery })}
                 </ThemedText>
-                {canRequestPodcast && (
+                {importsOn ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.requestButton,
+                      pressed && styles.requestButtonPressed,
+                    ]}
+                    onPress={() => openAddPodcast('search_empty')}
+                    accessibilityRole="button"
+                  >
+                    <ThemedText style={styles.requestButtonText}>
+                      {t('imports.searchAll')}
+                    </ThemedText>
+                  </Pressable>
+                ) : canRequestPodcast && (
                   <Pressable
                     style={({ pressed }) => [
                       styles.requestButton,
@@ -344,9 +383,9 @@ export default function HomeScreen() {
         )}
 
         {/* The empty-search state has its own, bigger request button. */}
-        {canRequestPodcast && !podcastsLoading && !searchFoundNothing && (
+        {(importsOn || canRequestPodcast) && !podcastsLoading && !searchFoundNothing && (
           <Pressable
-            onPress={() => handleRequestPodcast('home')}
+            onPress={() => (importsOn ? openAddPodcast('home_link') : handleRequestPodcast('home'))}
             hitSlop={8}
             accessibilityRole="button"
             style={styles.requestLink}
@@ -354,7 +393,7 @@ export default function HomeScreen() {
             <ThemedText type="small">
               {t('home.cantFindPodcast')}{' '}
               <ThemedText type="link" style={styles.requestLinkText}>
-                {t('home.requestPodcast')}
+                {importsOn ? t('imports.addAnyPodcast') : t('home.requestPodcast')}
               </ThemedText>
             </ThemedText>
           </Pressable>
@@ -392,6 +431,18 @@ export default function HomeScreen() {
                 ))}
               </View>
             </>
+          )}
+          {importsOn && selectedPodcast && !episodesLoading && (
+            <Pressable
+              onPress={openMoreEpisodes}
+              hitSlop={8}
+              accessibilityRole="button"
+              style={styles.moreEpisodes}
+            >
+              <ThemedText type="link" style={styles.moreEpisodesText}>
+                {t('imports.moreEpisodes')}
+              </ThemedText>
+            </Pressable>
           )}
         </View>
       </ScrollView>
@@ -486,5 +537,12 @@ const styles = StyleSheet.create({
   },
   episodeList: {
     flexDirection: 'column',
+  },
+  moreEpisodes: {
+    alignSelf: 'flex-start',
+    marginTop: Spacing.md,
+  },
+  moreEpisodesText: {
+    fontSize: 14,
   },
 });

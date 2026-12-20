@@ -9,10 +9,18 @@ interface Props {
   placeholder: string;
   clearLabel: string;
   style?: StyleProp<ViewStyle>;
+  autoFocus?: boolean;
 }
 
 /** Search row with a clear button — same look as the Vocabulary screen's. */
-export function SearchField({ value, onChangeText, placeholder, clearLabel, style }: Props) {
+export function SearchField({
+  value,
+  onChangeText,
+  placeholder,
+  clearLabel,
+  style,
+  autoFocus,
+}: Props) {
   return (
     <View style={[styles.row, style]}>
       <Ionicons name="search" size={16} color={Colors.textMuted} />
@@ -25,6 +33,7 @@ export function SearchField({ value, onChangeText, placeholder, clearLabel, styl
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType="search"
+        autoFocus={autoFocus}
       />
       {value !== '' && (
         <Pressable

@@ -7,7 +7,7 @@ import { Colors, Radii, Spacing } from '@/constants/theme';
 import { Episode } from '@/services/api';
 import { SavedProgress, isFinished, resumePosition } from '@/services/playback-progress';
 
-function formatDuration(seconds: number): string {
+export function formatDuration(seconds: number): string {
   const s = Math.floor(seconds);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -15,7 +15,7 @@ function formatDuration(seconds: number): string {
   return `${m}min`;
 }
 
-function formatDate(iso: string, locale: string): string {
+export function formatEpisodeDate(iso: string, locale: string): string {
   const d = new Date(iso);
   return d.toLocaleDateString(locale, {
     month: 'short',
@@ -63,7 +63,7 @@ export function EpisodeCard({ episode, progress, onPress, showProBadge = false }
         <View style={styles.metaRow}>
           {episode.published_at && (
             <ThemedText style={styles.metaText}>
-              {formatDate(episode.published_at, i18n.language)}
+              {formatEpisodeDate(episode.published_at, i18n.language)}
             </ThemedText>
           )}
           {episode.published_at && durationText && (
