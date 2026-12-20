@@ -7,6 +7,8 @@ export interface Podcast {
   language: string;
   /** Plain text (paragraphs split by blank lines); null when the show has none. */
   description?: string | null;
+  /** A show the caller added themselves, listed only for them. Absent from older servers. */
+  is_private?: boolean;
 }
 
 export interface Episode {
@@ -156,34 +158,70 @@ export interface Me {
   /** Whether the server reads answers aloud at all; absent on older servers. Says nothing
    * about the caller's plan (`is_subscribed` does). */
   speech_enabled?: boolean;
+  /** The kill switch for adding one's own podcasts. Absent (an older server) means off. */
+  imports_enabled?: boolean;
+  /** A Pro user's weekly allowance of audio minutes to add; sent to free users too. */
+  import_minutes_limit?: number;
+  /** What the caller can still add this week; 0 for a free user. */
+  import_minutes_left?: number;
+  /** When the week rolls over; null for a free user. */
+  import_resets_at?: string | null;
+  /** ISO 639-1 codes of the show languages Krashen can prepare, sorted. */
+  import_languages?: string[];
+}
+
+/** What a refusal carries in `detail`. The app switches on `code`; `message` is for logs. The
+ * other fields come with some import refusals (see code_tasks/user_imports.md). */
+export interface ApiErrorDetail {
+  code?: string;
+  message?: string;
+  reset_at?: string;
+  minutes?: number;
+  minutes_left?: number;
+  minutes_limit?: number;
+  resets_at?: string;
+  limit?: number;
 }
 
 export type ApiError = Error & {
   status: number;
-  detail?: { code?: string; message?: string; reset_at?: string };
+  detail?: ApiErrorDetail;
 };
 
-async function fetchJSON<T>(
+/** The error for a failed response, with the body's `detail` when it is an object. */
+export async function apiErrorFrom(res: Response): Promise<ApiError> {
+  const err = new Error(`API ${res.status}`) as ApiError;
+  err.status = res.status;
+  try {
+    const body = await res.json();
+    if (body && typeof body.detail === 'object' && body.detail !== null) {
+      err.detail = body.detail;
+    }
+  } catch { /* not JSON: no detail */ }
+  return err;
+}
+
+export async function fetchJSON<T>(
   path: string,
   init?: RequestInit,
   options?: ApiFetchOptions,
 ): Promise<T> {
   const res = await apiFetch(path, init, options);
-  if (!res.ok) {
-    const err = new Error(`API ${res.status}`) as ApiError;
-    err.status = res.status;
-    if (res.status === 403) {
-      try {
-        const body = await res.json();
-        err.detail = body.detail;
-      } catch { /* ignore parse errors */ }
-    }
-    throw err;
-  }
+  if (!res.ok) throw await apiErrorFrom(res);
   return res.json();
 }
 
-function authHeaders(token: string): HeadersInit {
+/** For endpoints that answer 204 with no body. */
+export async function fetchNoContent(
+  path: string,
+  init?: RequestInit,
+  options?: ApiFetchOptions,
+): Promise<void> {
+  const res = await apiFetch(path, init, options);
+  if (!res.ok) throw await apiErrorFrom(res);
+}
+
+export function authHeaders(token: string): HeadersInit {
   return { Authorization: `Bearer ${token}` };
 }
 

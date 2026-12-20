@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import 'react-native-reanimated';
 
+import { ImportsProvider } from '@/hooks/use-imports';
 import { MeProvider } from '@/hooks/use-me';
 import { tokenCache } from '@/services/auth';
 import '@/services/i18n';
@@ -92,25 +93,27 @@ export default function RootLayout() {
       localization={localization}
     >
       <MeProvider>
-        <ThemeProvider value={DarkTheme}>
-          <AuthGate>
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: '#000000' },
-              }}
-            >
-              <Stack.Screen name="index" />
-              <Stack.Screen name="player" />
-              <Stack.Screen name="vocabulary" />
-              <Stack.Screen name="about" />
-              <Stack.Screen name="privacy" />
-              <Stack.Screen name="terms" />
-              <Stack.Screen name="sign-in" options={{ presentation: 'modal' }} />
-            </Stack>
-          </AuthGate>
-          <StatusBar style="light" />
-        </ThemeProvider>
+        <ImportsProvider>
+          <ThemeProvider value={DarkTheme}>
+            <AuthGate>
+              <Stack
+                screenOptions={{
+                  headerShown: false,
+                  contentStyle: { backgroundColor: '#000000' },
+                }}
+              >
+                <Stack.Screen name="index" />
+                <Stack.Screen name="player" />
+                <Stack.Screen name="vocabulary" />
+                <Stack.Screen name="about" />
+                <Stack.Screen name="privacy" />
+                <Stack.Screen name="terms" />
+                <Stack.Screen name="sign-in" options={{ presentation: 'modal' }} />
+              </Stack>
+            </AuthGate>
+            <StatusBar style="light" />
+          </ThemeProvider>
+        </ImportsProvider>
       </MeProvider>
     </ClerkProvider>
   );

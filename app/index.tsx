@@ -27,6 +27,7 @@ import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useExplanationLanguage } from '@/hooks/use-explanation-language';
 import { useEpisodeProgress } from '@/hooks/use-episode-progress';
 import { useEpisodes } from '@/hooks/use-episodes';
+import { useImports } from '@/hooks/use-imports';
 import { useMe } from '@/hooks/use-me';
 import { usePaywall } from '@/hooks/use-paywall';
 import { usePodcasts } from '@/hooks/use-podcasts';
@@ -87,6 +88,17 @@ export default function HomeScreen() {
       void refetchProgress();
     }, [refetchPodcasts, refetchEpisodes, refetchProgress]),
   );
+
+  // An added episode became listenable, ready or failed: a new show, episode or explanation
+  // language may be in the catalog now.
+  const { catalogVersion } = useImports();
+  const seenCatalogVersion = useRef(catalogVersion);
+  useEffect(() => {
+    if (seenCatalogVersion.current === catalogVersion) return;
+    seenCatalogVersion.current = catalogVersion;
+    void refetchPodcasts();
+    void refetchEpisodes();
+  }, [catalogVersion, refetchPodcasts, refetchEpisodes]);
 
   const [pickerVisible, setPickerVisible] = useState(false);
   const [pendingEpisode, setPendingEpisode] = useState<Episode | null>(null);

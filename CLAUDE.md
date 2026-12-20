@@ -69,6 +69,11 @@ Endpoints:
 | POST | `/api/episode/{id}/audio-sync` | Bearer JWT (Clerk) — how the copy of the audio the player pinned lines up with the transcript (shift steps); any error or non-`aligned` status means no shift. See `code_tasks/transcript_sync.md`, `services/audio-sync.ts` |
 | POST | `/api/demo/episode/{id}/audio-sync` | No — the same for guests, demo episodes only |
 | GET/PUT | `/api/episode/{id}/progress` | Bearer JWT (Clerk) — playback progress; `transcript_position` (additive) is the position in transcript time |
+| POST | `/api/imports/podcasts` | Bearer JWT (Clerk), Pro — open a show found in Apple's directory (`apple_id`); the first page of its episodes. See `code_tasks/user_imports.md` |
+| GET | `/api/imports/podcasts/{id}/episodes` | Bearer JWT (Clerk), Pro — every episode of a show, with what adding each costs |
+| GET | `/api/imports/quote` | Bearer JWT (Clerk), Pro — the price (minutes) and the wait of adding one episode |
+| GET/POST | `/api/imports` | Bearer JWT (Clerk) — the caller's imports (polled by `hooks/use-imports.tsx`) / add an episode |
+| POST | `/api/imports/{id}/dismiss` | Bearer JWT (Clerk) — hide an import from the list |
 
 ### Auth
 
