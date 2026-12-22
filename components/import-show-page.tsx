@@ -7,11 +7,12 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-
 import { ImportEpisodeRow } from '@/components/import-episode-row';
 import { useImportSheets } from '@/components/import-sheets';
 import type { ImportOpenSource } from '@/components/import-search';
+import { LanguageChoiceModal } from '@/components/language-choice-modal';
 import { SearchField } from '@/components/search-field';
 import { ShowArtwork } from '@/components/show-artwork';
 import { ThemedText } from '@/components/themed-text';
 import { getDeviceLanguageCode } from '@/constants/device-locale';
-import { getLanguageName } from '@/constants/languages';
+import { LANGUAGES, getLanguageName } from '@/constants/languages';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useAuthToken } from '@/hooks/use-auth-token';
 import { useExplanationLanguage } from '@/hooks/use-explanation-language';
@@ -34,6 +35,7 @@ import {
 } from '@/services/imports';
 
 const SEARCH_DEBOUNCE_MS = 400;
+const LANGUAGE_CODES = LANGUAGES.map((l) => l.code);
 
 interface Props {
   /** A show Krashen has: its episodes are fetched directly. */
@@ -82,11 +84,16 @@ export function ImportShowPage({ podcastId, appleId, knownTitle, knownArtwork, s
   const presentPaywall = usePaywall();
   const { imports, refresh: refreshImports, dismiss } = useImports();
   const { openConfirm, openProgress } = useImportSheets();
-  const { explanationLanguage, loaded: explanationLanguageLoaded } = useExplanationLanguage();
+  const {
+    explanationLanguage,
+    loaded: explanationLanguageLoaded,
+    saveExplanationLanguage,
+  } = useExplanationLanguage();
 
   // The explanation language the page is priced for: the saved one, the answers' language,
-  // the device's, English.
+  // the device's, English. Shown above the list, where "Change" picks another one.
   const [language, setLanguage] = useState<string | null>(null);
+  const [languagePickerVisible, setLanguagePickerVisible] = useState(false);
   useEffect(() => {
     if (language !== null || !explanationLanguageLoaded) return;
     setLanguage(explanationLanguage ?? me?.response_language ?? getDeviceLanguageCode('en'));
@@ -272,6 +279,18 @@ export function ImportShowPage({ podcastId, appleId, knownTitle, knownArtwork, s
 
   const episodes = pages.flatMap((p) => p.episodes);
 
+  // Picked on this page: saved like a pick in the player, and the list priced again for it.
+  const handleLanguagePicked = (code: string) => {
+    setLanguagePickerVisible(false);
+    void saveExplanationLanguage(code);
+    if (code === language) return;
+    // The rows' prices are for the old language: off the screen until the new ones are in.
+    setPages([]);
+    setNextCursor(null);
+    setListLoading(true);
+    setLanguage(code);
+  };
+
   // The page knows of an import under way that the provider hasn't seen (added on another
   // device, or while nothing here was polling): fetch the list, which also starts the poll.
   const askedForRef = useRef<Set<string>>(new Set());
@@ -437,6 +456,20 @@ export function ImportShowPage({ podcastId, appleId, knownTitle, knownArtwork, s
               </ThemedText>
             ) : null}
           </View>
+          <View style={styles.languageRow}>
+            <ThemedText style={styles.languageText}>
+              {t('imports.confirm.explanationsIn', {
+                language: getLanguageName(language ?? 'en'),
+              })}
+            </ThemedText>
+            <Pressable
+              onPress={() => setLanguagePickerVisible(true)}
+              hitSlop={8}
+              accessibilityRole="button"
+            >
+              <ThemedText style={styles.changeLink}>{t('imports.confirm.change')}</ThemedText>
+            </Pressable>
+          </View>
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -525,6 +558,14 @@ export function ImportShowPage({ podcastId, appleId, knownTitle, knownArtwork, s
           );
         }}
       />
+      <LanguageChoiceModal
+        visible={languagePickerVisible}
+        title={t('languagePicker.chooseExplanations')}
+        options={LANGUAGE_CODES}
+        initial={language}
+        onConfirm={handleLanguagePicked}
+        onCancel={() => setLanguagePickerVisible(false)}
+      />
     </View>
   );
 }
@@ -608,6 +649,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     color: Colors.textSecondary,
+  },
+  languageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+    marginTop: Spacing.lg,
+    paddingVertical: Spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
+  },
+  languageText: {
+    flex: 1,
+    fontSize: 15,
+    color: Colors.textSecondary,
+  },
+  changeLink: {
+    fontSize: 15,
+    color: Colors.cyan,
+    fontWeight: '600',
   },
   search: {
     marginTop: Spacing.lg,

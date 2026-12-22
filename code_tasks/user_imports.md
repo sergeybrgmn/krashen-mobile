@@ -386,8 +386,12 @@ feed), show the artwork and title already known with a spinner under them, not a
 - With `?podcastId=` the screen skips the search and calls the GET for that show.
 
 **The show page.** Cover, title, language. For a private show the line `imports.privateNote`. A
-pill with the allowance: "55 of 75 min left this week", and "Resets Sat, 27 Dec" under it. A
-search field for episodes (400 ms, sent as `q`). The list, loading the next page with
+pill with the allowance: "55 of 75 min left this week", and "Resets Sat, 27 Dec" under it. Under
+the pill, the language the page is priced in, "Explanations in Russian", and "Change", which opens
+`LanguageChoiceModal` with every language; the pick is saved like a pick in the player, and the
+list is cleared and fetched again in it (added 2026-12-22: without the line, a language saved
+long ago priced the page with no way to see why). A search field for episodes (400 ms, sent as
+`q`). The list, loading the next page with
 `next_cursor` as the user nears the end.
 
 Each episode row: title (2 lines), date and length as on Home, and on the right, by `state`:
