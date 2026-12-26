@@ -6,6 +6,7 @@ import {
   resetSession,
   setSessionSegments,
   setSessionString,
+  setShouldPromptForNotificationPermission,
   setTokenId,
   setUserEmail,
   setUserNickname,
@@ -34,6 +35,9 @@ export function configureCrisp(): void {
     return;
   }
   configure(WEBSITE_ID);
+  // Crisp asks with a message in the chat, only after someone's first one, and easy to miss.
+  // The app shows the system prompt itself instead (ChatPushPermission in app/_layout.tsx).
+  setShouldPromptForNotificationPermission(false);
   configured = true;
   if (__DEV__) console.log('[crisp] configured with website id', WEBSITE_ID);
 }

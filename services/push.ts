@@ -9,7 +9,8 @@ import { authHeaders, fetchNoContent } from '@/services/api';
 /**
  * Push notifications: one per import, when it ends (code_tasks/user_imports.md, M5).
  *
- * The permission is asked only from the progress sheet. Nothing here may surface an error to the
+ * The permission is asked only from the progress sheet, and when someone writes in the support
+ * chat (iOS), whose replies Crisp sends itself. Nothing here may surface an error to the
  * user or break an import: every failure is caught and reported as `push_register_failed`. On
  * Android there is no Firebase setup yet, so getting a token fails there; that is expected.
  */
@@ -106,7 +107,7 @@ export async function refreshPushToken(getAuthToken: GetAuthToken): Promise<void
   await registerPushToken(getAuthToken);
 }
 
-/** Asks the system, from the progress sheet only. On yes, registers the token. Never throws. */
+/** Asks the system, from the progress sheet or the support chat. On yes, registers the token. Never throws. */
 export async function requestPushPermission(getAuthToken: GetAuthToken): Promise<PushPermission> {
   try {
     await ensureChannel();

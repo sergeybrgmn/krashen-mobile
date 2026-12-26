@@ -1,12 +1,14 @@
 import { ClerkProvider, useAuth, useUser } from '@clerk/clerk-expo';
 import { enUS, esES } from '@clerk/localizations';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
+import { useCrispEvents } from 'crisp-sdk-react-native';
 import * as Notifications from 'expo-notifications';
 import { Stack, router, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Platform } from 'react-native';
 import 'react-native-reanimated';
 
 import { ImportSheetsProvider } from '@/components/import-sheets';
@@ -31,7 +33,13 @@ import {
   resetCrispUser,
 } from '@/services/crisp';
 import { clearLocalProgress } from '@/services/playback-progress';
-import { configurePush, notificationPath, refreshPushToken } from '@/services/push';
+import {
+  configurePush,
+  getPushPermission,
+  notificationPath,
+  refreshPushToken,
+  requestPushPermission,
+} from '@/services/push';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -83,6 +91,24 @@ function NotificationTaps() {
   return null;
 }
 
+/** Someone who writes in the support chat is asked to allow notifications, so the reply reaches
+ * them with the app closed. iOS only: chat replies have no push on Android yet. */
+function ChatPushPermission() {
+  const getAuthToken = useAuthToken();
+  const askingRef = useRef(false);
+
+  useCrispEvents({
+    onMessageSent: async () => {
+      if (Platform.OS !== 'ios' || askingRef.current) return;
+      askingRef.current = true;
+      if ((await getPushPermission()) === 'undetermined') await requestPushPermission(getAuthToken);
+      askingRef.current = false;
+    },
+  });
+
+  return null;
+}
+
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { isSignedIn, isLoaded, userId } = useAuth();
   const { user } = useUser();
@@ -129,6 +155,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     <>
       {children}
       <NotificationTaps />
+      <ChatPushPermission />
     </>
   );
 }
