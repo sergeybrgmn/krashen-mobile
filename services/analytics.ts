@@ -13,23 +13,20 @@ let currentUserId: string | null = null;
  * Safe to call if no key is configured — silently skips.
  * Honors the consent value from services/consent.ts:
  * EU/UK users are opt-out by default until they flip the toggle.
+ *
+ * The client is created only once consent is given: merely creating it sends "Application
+ * Installed" and a feature-flag request with the device's id, before an optOut() could apply.
  */
 export async function configureAnalytics(): Promise<void> {
   if (!POSTHOG_KEY || posthog) return;
 
-  const consent = await loadConsent();
-
-  posthog = new PostHog(POSTHOG_KEY, {
-    host: POSTHOG_HOST,
-  });
-
-  applyConsent(consent);
+  applyConsent(await loadConsent());
   subscribeConsent(applyConsent);
 }
 
 function applyConsent(value: ConsentValue): void {
-  if (!posthog) return;
   if (value === 'accepted') {
+    posthog ??= new PostHog(POSTHOG_KEY, { host: POSTHOG_HOST });
     try {
       posthog.optIn?.();
     } catch {
@@ -40,7 +37,7 @@ function applyConsent(value: ConsentValue): void {
     }
   } else {
     try {
-      posthog.optOut?.();
+      posthog?.optOut?.();
     } catch {
       // ignore
     }
