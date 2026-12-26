@@ -23,7 +23,13 @@ import {
   resetAnalyticsUser,
 } from '@/services/analytics';
 import { startApiRoute } from '@/services/api-route';
-import { configureCrisp, identifyCrispUser, resetCrispUser } from '@/services/crisp';
+import {
+  configureCrisp,
+  identifyCrispUser,
+  isCrispNotification,
+  openChatFromNotification,
+  resetCrispUser,
+} from '@/services/crisp';
 import { clearLocalProgress } from '@/services/playback-progress';
 import { configurePush, notificationPath, refreshPushToken } from '@/services/push';
 
@@ -48,7 +54,8 @@ startApiRoute();
 configurePush();
 
 /** A tapped notification (also the one that started the app) opens what it is about: an episode
- * that is ready, or Home for one that failed. Waits for Clerk, so the player opens signed in. */
+ * that is ready, Home for one that failed, or the support chat for a reply. Waits for Clerk, so
+ * the player opens signed in. */
 function NotificationTaps() {
   const { isLoaded } = useAuth();
   const response = Notifications.useLastNotificationResponse();
@@ -59,6 +66,7 @@ function NotificationTaps() {
     const key = `${response.notification.request.identifier}:${response.notification.date}`;
     if (handledRef.current === key) return;
     handledRef.current = key;
+    if (isCrispNotification(response)) openChatFromNotification();
     const path = notificationPath(response);
     if (path) {
       if (response.notification.request.content.data?.type === 'import_ready') {

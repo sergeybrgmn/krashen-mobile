@@ -12,6 +12,7 @@ import {
   show,
   showMessage,
 } from 'crisp-sdk-react-native';
+import type { NotificationResponse } from 'expo-notifications';
 
 const WEBSITE_ID = process.env.EXPO_PUBLIC_CRISP_WEBSITE_ID ?? '';
 
@@ -111,4 +112,22 @@ export function openPodcastRequestChat(prompt: string, searchQuery?: string): vo
 
 export function isCrispConfigured(): boolean {
   return configured;
+}
+
+/**
+ * Whether a tapped notification is a reply in the support chat (iOS; see app.config.js).
+ * Crisp's native code normally handles those taps itself, but it takes over notifications a
+ * moment after launch, so a tap that starts the app can come to expo-notifications instead.
+ * `sender` is what the iOS SDK itself checks (2.13.0). The wrapper's isCrispPushNotification()
+ * looks for `crisp_website_id`, which iOS payloads don't have.
+ */
+export function isCrispNotification(response: NotificationResponse): boolean {
+  const { trigger } = response.notification.request;
+  const payload = trigger && 'payload' in trigger ? trigger.payload : undefined;
+  return payload?.sender === 'crisp';
+}
+
+/** Open the chat on the conversation, for a tapped reply. No-op if Crisp isn't configured. */
+export function openChatFromNotification(): void {
+  if (configured) openChat();
 }
